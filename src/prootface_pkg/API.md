@@ -219,8 +219,12 @@ files or an interleaved --wiring JSON array; see README for complete commands.
 ros2 launch prootface_pkg single_panel.launch.py uses the installed
 config/single-panel-256x144.json, the original ordered 8 x 150 panel mapping,
 anatomical left view, 256x144 virtual dimensions, replay input and WS output.
-It accepts backend (ws/opencv/none), input_mode (replay/live/demo),
-start_dispatcher and web_port. Existing launch and backend contracts are unchanged.
+It accepts core_root (default ~/prootface), backend (ws/opencv/none), input_mode
+(replay/live/demo), start_dispatcher and web_port. The preset prepends core_root
+to child PYTHONPATH and sets PROOTFACE_CORE_ROOT. Package initialization puts
+that explicit source root first after site initialization, including old editable
+.pth files. Without the environment variable, ordinary core resolution is
+unchanged. The ROS interpreter and ABI are preserved. Existing launch and backend contracts are unchanged.
 
 A missing prootface submodule now reports sys.executable and the resolved core
 path before any renderer or driver is initialized. Use the node's actual Python

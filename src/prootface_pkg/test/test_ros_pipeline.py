@@ -289,11 +289,18 @@ class ROSPipelineTests(unittest.TestCase):
         preset=json.loads((share/'config/single-panel-256x144.json').read_text())
         self.assertEqual((preset['num_strips'],preset['leds_per_strip']),(8,150))
         self.assertTrue(all(p is None or p[0]=='left' for p in preset['pixels']))
+        import prootface
+        core_root=Path(prootface.__file__).resolve().parent.parent
+        shadow=self.root/'shadow';(shadow/'prootface').mkdir(parents=True)
+        (shadow/'prootface/__init__.py').write_text('# stale core must lose to explicit checkout')
+        (shadow/'sitecustomize.py').write_text('import sys; sys.path.insert(0,'+repr(str(shadow))+')')
+        environment=dict(os.environ)
+        environment['PYTHONPATH']=str(shadow)+os.pathsep+environment.get('PYTHONPATH','')
         log_path=self.root/'bundled-launch.log'
         with log_path.open('w') as log:
             process=subprocess.Popen(['ros2','launch','prootface_pkg','single_panel.launch.py',
-                'backend:=none','input_mode:=replay','web_port:=-1'],
-                stdout=log,stderr=subprocess.STDOUT)
+                'backend:=none','input_mode:=replay','web_port:=-1','core_root:='+str(core_root)],
+                stdout=log,stderr=subprocess.STDOUT,env=environment)
             try:
                 success=self.spin_until(lambda:bool(frames) or process.poll() is not None,30)
                 self.assertTrue(success and frames,log_path.read_text())
@@ -312,7 +319,8 @@ class ROSPipelineTests(unittest.TestCase):
         (shadow/'prootface/__init__.py').write_text('# intentionally outdated core fixture')
         environment=dict(os.environ)
         environment['PYTHONPATH']=str(shadow)+os.pathsep+environment.get('PYTHONPATH','')
-        result=subprocess.run([sys.executable,'-c','import prootface_pkg.node'],env=environment,
+        environment.pop('PROOTFACE_CORE_ROOT',None)
+        result=subprocess.run([sys.executable,'-c','import sys; sys.path.insert(0,sys.argv[1]); import prootface_pkg.node',str(shadow)],env=environment,
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10,cwd=self.root)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('Current Prootface core is unavailable to '+sys.executable,result.stdout)

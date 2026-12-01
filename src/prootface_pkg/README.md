@@ -27,20 +27,21 @@ cd ~/proto-ros2
 git pull --ff-only
 python3.14 -c 'from colcon_core.command import main; raise SystemExit(main())' build --symlink-install --packages-select prootface_pkg
 source install/setup.bash
-export PYTHONPATH="$HOME/prootface${PYTHONPATH:+:$PYTHONPATH}"
-python3.14 -c 'import sys, prootface.demo, prootface.offscreen; print(sys.executable); print(prootface.demo.__file__)'
 ros2 launch prootface_pkg single_panel.launch.py
 ```
 
-The import check must print the demo.py under your updated checkout. The reported
-ModuleNotFoundError for prootface.demo means that the node interpreter resolved
+The preset explicitly selects ~/prootface for its child processes using
+PROOTFACE_CORE_ROOT and PYTHONPATH;
+override core_root:=/your/core/checkout if it lives elsewhere. This selects the
+current pure-Python core after Python site initialization, so a stale editable
+install cannot take priority. The ROS interpreter and compiled ABI are preserved.
+The reported ModuleNotFoundError for prootface.demo means that the node interpreter resolved
 an outdated/shadowed core or a different environment from the updated checkout.
-Prepending the checkout fixes core selection without switching the Python ABI
-used by rclpy. For another node interpreter, use that exact interpreter instead
+The preset fixes that selection without switching the Python ABI used by rclpy. For another node interpreter, use that exact interpreter for the rebuild instead
 of python3.14. A permanent editable install belongs in its ROS-compatible Python
 environment; system-wide pip installation is not required for the command above.
 
-The preset defaults to replay, WS output, 8 driver strips and the installed map;
+The preset defaults to core_root=~/prootface, replay, WS output, 8 driver strips and the installed map;
 no map path is needed. The driver must use the original 8 x 150 configuration.
 Only one smileds output process should run. Use backend:=none to test without
 LEDs, backend:=opencv for a desktop window, input_mode:=live for OpenSeeFace, and
