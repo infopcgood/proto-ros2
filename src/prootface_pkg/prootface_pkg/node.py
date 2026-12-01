@@ -49,6 +49,7 @@ class ProotfaceNode(Node):
         self.metrics = Metrics()
         self.previous_tick = None
         try:
+            self.get_logger().info('Prootface core: '+str(prootface.__file__)+'; Python: '+sys.executable)
             defaults = dict(
                 character_path='', profile_path='~/.local/share/prootface/calibration.json',
                 style_path='', face_id=0, side_width=256, side_height=144,

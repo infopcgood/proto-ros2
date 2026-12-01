@@ -318,9 +318,27 @@ class ROSPipelineTests(unittest.TestCase):
         shadow=self.root/'shadow';(shadow/'prootface').mkdir(parents=True)
         (shadow/'prootface/__init__.py').write_text('# intentionally outdated core fixture')
         environment=dict(os.environ)
-        environment['PYTHONPATH']=str(shadow)+os.pathsep+environment.get('PYTHONPATH','')
         environment.pop('PROOTFACE_CORE_ROOT',None)
-        result=subprocess.run([sys.executable,'-c','import sys; sys.path.insert(0,sys.argv[1]); import prootface_pkg.node',str(shadow)],env=environment,
+        # An editable finder's submodule fallback can merge a fake old package
+        # with the real checkout. Explicitly reproduce the reported missing
+        # module instead, without depending on setuptools import-hook ordering.
+        script="""
+import importlib.abc
+from pathlib import Path
+import sys
+import types
+core=types.ModuleType('prootface')
+core.__file__=str(Path(sys.argv[1])/'prootface/__init__.py')
+core.__path__=[]
+sys.modules['prootface']=core
+class MissingDemo(importlib.abc.MetaPathFinder):
+    def find_spec(self,fullname,path=None,target=None):
+        if fullname=='prootface.demo':
+            raise ModuleNotFoundError("No module named 'prootface.demo'",name=fullname)
+sys.meta_path.insert(0,MissingDemo())
+import prootface_pkg.node
+"""
+        result=subprocess.run([sys.executable,'-c',script,str(shadow)],env=environment,
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10,cwd=self.root)
         self.assertNotEqual(result.returncode,0)
         self.assertIn('Current Prootface core is unavailable to '+sys.executable,result.stdout)
