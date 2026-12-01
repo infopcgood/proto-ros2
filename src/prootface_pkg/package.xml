@@ -5,6 +5,7 @@
   <maintainer email="infopcgood@protonmail.com">infopcgood</maintainer>
   <license>GPL-3.0-only</license>
   <depend>rclpy</depend>
+  <depend>std_msgs</depend>
   <depend>rcl_interfaces</depend><depend>interface_pkg</depend>
   <exec_depend>python3-opencv</exec_depend>
   <depend>geometry_msgs</depend>

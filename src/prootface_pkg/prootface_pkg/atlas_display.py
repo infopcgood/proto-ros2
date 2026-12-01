@@ -8,6 +8,9 @@ from rclpy.clock import Clock
 from rclpy.clock_type import ClockType
 from rclpy.node import Node
 from interface_pkg.msg import Image
+from std_msgs.msg import String
+import json
+from prootface.metrics import Metrics
 from .atlas_mapping import AtlasMap
 
 
@@ -20,6 +23,8 @@ class AtlasDisplay(Node):
         self.cleared = False
         self._closed = False
         self.rejected = 0
+        self.metrics = Metrics()
+        self.previous_frame = None
         try:
             defaults = dict(
                 panel_map='', brightness=3, driver_strips=8, stale_timeout=1.0,
@@ -47,6 +52,9 @@ class AtlasDisplay(Node):
                                   self.get_parameter('brightness').value)
             self.started = True
             self.subscription = self.create_subscription(Image, 'screen_display', self.on_frame, 1)
+            self.performance_pub=self.create_publisher(String,'prootface/display_performance',1)
+            self.performance_timer=self.create_timer(1.,self.publish_performance,
+                clock=Clock(clock_type=ClockType.STEADY_TIME))
             self.timer = self.create_timer(
                 .1, self.watchdog, clock=Clock(clock_type=ClockType.STEADY_TIME)
             )
@@ -54,17 +62,35 @@ class AtlasDisplay(Node):
             self.destroy_node()
             raise
 
+    def publish_performance(self):
+        message=String();message.data=json.dumps(self.metrics.snapshot())
+        self.performance_pub.publish(message)
+
     def on_frame(self, message):
+        started=time.perf_counter()
+        self.metrics.event('received')
         try:
             payload = self.mapping.rgb_bytes(
                 message.data, message.width, message.height, message.flip_second_screen
             )
         except (ValueError, TypeError):
             self.rejected += 1
+            self.metrics.event('rejected')
             return
+        mapped=time.perf_counter()
         self.driver.leds_set(payload)
+        loaded=time.perf_counter()
         self.driver.leds_send()
+        sent=time.perf_counter()
+        self.metrics.observe('mapping',(mapped-started)*1000)
+        self.metrics.observe('leds_set',(loaded-mapped)*1000)
+        self.metrics.observe('leds_send',(sent-loaded)*1000)
+        self.metrics.observe('callback_work',(sent-started)*1000)
+        self.metrics.event('sent')
         self.last_frame = time.monotonic()
+        if self.previous_frame is not None:
+            self.metrics.observe('frame_interval',(self.last_frame-self.previous_frame)*1000)
+        self.previous_frame=self.last_frame
         self.cleared = False
 
     def watchdog(self):
@@ -78,6 +104,8 @@ class AtlasDisplay(Node):
             return
         self._closed = True
         try:
+            if hasattr(self,'performance_timer'):
+                self.performance_timer.cancel()
             if self.started:
                 self.started = False
                 self.driver.leds_clear()

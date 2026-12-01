@@ -24,3 +24,9 @@
 - Expressions are externally selected through the existing FacialExpression
   interface. Do not add emotion inference or modify existing packages to route
   button events. Keep expression state independent of speech and tracking loss.
+
+- Performance diagnostics and native pose replay belong in prootface_pkg. Keep
+  software stage timing distinct from photon latency. The core's intentionally
+  published assets/current model may be referenced externally; never copy private
+  source archives or wearer recordings into this repository. Combined panel maps
+  must follow explicit driver order and actual counts, never a guessed split.

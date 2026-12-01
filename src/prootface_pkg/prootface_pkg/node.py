@@ -12,6 +12,10 @@ from rclpy.clock_type import ClockType
 from rclpy.node import Node
 from interface_pkg.msg import FacialExpression, Image, OSFData
 from interface_pkg.srv import ControlRequest
+from std_msgs.msg import String
+import prootface
+from prootface.demo import DemoApplication
+from prootface.metrics import Metrics
 
 from prootface.offscreen import OffscreenRenderer
 from prootface.ros_input import measurement_from_ros
@@ -27,6 +31,8 @@ class ProotfaceNode(Node):
         self.http = None
         self.http_thread = None
         self._closed = False
+        self.metrics = Metrics()
+        self.previous_tick = None
         try:
             defaults = dict(
                 character_path='', profile_path='~/.local/share/prootface/calibration.json',
@@ -34,6 +40,7 @@ class ProotfaceNode(Node):
                 presentation_fps=24, egl_platform='auto', web_host='127.0.0.1',
                 web_port=8080, input_topic='osf_data',
                 expression_topic='facial_expression', expression_transition=.2,
+                input_mode='live', replay_path='',
             )
             for key, value in defaults.items():
                 self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
@@ -44,25 +51,35 @@ class ProotfaceNode(Node):
             if value('face_id') < 0:
                 raise ValueError('face_id must be nonnegative')
             self.stride = ANIMATION_FPS // rate
-            character = Path(value('character_path')).expanduser()
+            mode=value('input_mode')
+            if mode not in ('live','demo','replay'):
+                raise ValueError('input_mode must be live, demo or replay')
+            bundled=Path(prootface.__file__).resolve().parent.parent/'assets/current'
+            character = Path(value('character_path')).expanduser() if value('character_path') else bundled/'character.json'
             if not character.is_file():
-                raise ValueError('Set character_path to the private compiled character JSON')
-            self.app = Application(Path(value('profile_path')).expanduser(), value('face_id'))
+                raise ValueError('Set character_path to a compiled character JSON or use an editable core checkout with assets/current')
+            profile=Path(value('profile_path')).expanduser()
+            if mode=='replay':
+                replay=Path(value('replay_path')).expanduser() if value('replay_path') else character.with_name('poses.json')
+                self.app=DemoApplication(profile,json.loads(replay.read_text()),value('face_id'))
+            else:
+                self.app=Application(profile,value('face_id'))
             self.app.configure_character(json.loads(character.read_text()))
-            self.app.mode = 'live'
+            self.app.mode = mode
             self.expression_transition = value('expression_transition')
             if not math.isfinite(self.expression_transition) or not 0 <= self.expression_transition <= 2:
                 raise ValueError('expression_transition must be finite and in [0,2]')
             self.expression_rejected = 0
-            if value('style_path'):
-                self.app.command('/api/style', json.loads(
-                    Path(value('style_path')).expanduser().read_text()
-                ))
+            style=Path(value('style_path')).expanduser() if value('style_path') else (
+                bundled/'style.json' if character.resolve()==(bundled/'character.json').resolve() else None)
+            if style is not None:
+                self.app.command('/api/style',json.loads(style.read_text()))
             width, height = value('side_width'), value('side_height')
             platform = value('egl_platform')
             self.worker = RenderWorker(
                 lambda: OffscreenRenderer(character, width, height, platform)
             )
+            self.app.performance_extra=self.performance_snapshot
             self.get_logger().info('Offscreen graphics: ' + json.dumps(self.worker.info))
             if value('web_port') >= 0:
                 self.http, self.http_thread = start_http(
@@ -72,6 +89,9 @@ class ProotfaceNode(Node):
                     f'Calibration UI: http://{value("web_host")}:{self.http.server_port}'
                 )
             self.publisher = self.create_publisher(Image, 'request_screen_display', 1)
+            self.performance_pub=self.create_publisher(String,'prootface/performance',1)
+            self.performance_timer=self.create_timer(1.,self.publish_performance,
+                clock=Clock(clock_type=ClockType.STEADY_TIME))
             # One UDP datagram can contain 39 faces. Depth 1 can evict the
             # selected face before the callback gets to filter by face_id.
             self.subscription = self.create_subscription(
@@ -138,27 +158,50 @@ class ProotfaceNode(Node):
             self.expression_rejected += 1
             self.get_logger().warning('Expression command rejected: ' + str(exc))
 
+    def performance_snapshot(self):
+        return dict(**self.worker.performance_snapshot(),pipeline=self.metrics.snapshot())
+
+    def publish_performance(self):
+        message=String();message.data=json.dumps(self.app.performance_snapshot())
+        self.performance_pub.publish(message)
+
     def tick(self):
+        started=time.perf_counter()
         now = time.monotonic()
+        if self.previous_tick is not None:
+            self.metrics.observe('callback_interval',(now-self.previous_tick)*1000)
+        self.previous_tick=now
         self.request_control(now)
         with self.app.lock:
             now = time.monotonic()
             self.app.tick(now)
         completed = self.worker.poll()
+        age=time.monotonic()-completed.pose_time if completed is not None else None
+        if completed is not None:
+            self.metrics.observe('pose_age',max(0.,age*1000))
+            if age<0 or age>TRACKING_TIMEOUT:
+                self.metrics.event('stale_dropped')
         if (completed is not None and self.has_grant
-                and 0 <= now - completed.pose_time <= TRACKING_TIMEOUT):
+                and 0 <= age <= TRACKING_TIMEOUT):
+            packing=time.perf_counter()
             frame = Image()
             frame.sender = self.sender
             frame.height, frame.width = completed.pixels.shape[:2]
             frame.flip_second_screen = False
             frame.data = array('B', completed.pixels.tobytes())
+            packed=time.perf_counter()
             self.publisher.publish(frame)
+            self.metrics.observe('packing',(packed-packing)*1000)
+            self.metrics.observe('publish',(time.perf_counter()-packed)*1000)
+            self.metrics.event('published')
             self.published += 1
         with self.app.lock:
             sequence = self.app.sequence
             pose = dict(self.app.snapshot['pose'])
         if (sequence - 1) % self.stride == 0:
             self.worker.submit(sequence, now, pose)
+        self.metrics.observe('callback_work',(time.perf_counter()-started)*1000)
+        self.metrics.event('ticks')
 
     def destroy_node(self):
         if self._closed:
@@ -167,6 +210,8 @@ class ProotfaceNode(Node):
         try:
             if hasattr(self, 'timer'):
                 self.timer.cancel()
+            if hasattr(self, 'performance_timer'):
+                self.performance_timer.cancel()
             if hasattr(self, 'app'):
                 self.app.stop.set()
             if self.http is not None:

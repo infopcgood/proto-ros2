@@ -1,0 +1,23 @@
+import unittest
+from prootface_pkg.panel_map import convert
+
+
+def layout():
+    return dict(schema=1,visual_layout_only=True,positions=[[0,0],[1,0],[0,1],[1,1]],
+        frame_size=[2,2],fit=dict(mm_per_pixel=1,offset_mm=[0,0]))
+
+
+class PanelMapTests(unittest.TestCase):
+    def test_explicit_driver_order_right_orientation_and_unused_slots(self):
+        wiring=[['right',0,0],['left',1,1],None,['left',0,0]]
+        result=convert(wiring,layout(),2,2,2,2,'canonical')
+        self.assertEqual(result['pixels'],[['right',1,0],['left',1,1],None,['left',0,0]])
+        self.assertEqual(convert([['right',1,0]],layout(),2,2,1,1,'mirrored')['pixels'],
+                         [['right',1,0]])
+
+    def test_rejects_guessed_side_orientation_wrong_driver_count_and_unpopulated_sites(self):
+        for coordinates,leds,strips,right in [
+            ([['right',0,0]],1,1,None),([['left',0,0]],2,1,None),
+            ([['left',9,0]],1,1,None),([['left',True,0]],1,1,None)]:
+            with self.assertRaises(ValueError):
+                convert(coordinates,layout(),2,2,leds,strips,right)

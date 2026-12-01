@@ -62,9 +62,11 @@ use the shared HTTP API instead. Standard ROS parameters are separate.
 
 | Parameter | Type / default | Meaning |
 | --- | --- | --- |
-| `character_path` | string, `""` (required) | Existing private schema-2 JSON with matching PNG sidecar |
+| `character_path` | string, `""` | Empty selects assets/current in the editable core checkout; otherwise schema-2 JSON with PNG sidecar |
 | `profile_path` | string, `~/.local/share/prootface/calibration.json` | Load/save wearer profile; defaults used if absent |
-| `style_path` | string, `""` | Optional JSON of supported style fields; loaded once |
+| `style_path` | string, `""` | Optional JSON; bundled style is automatic for the bundled character |
+| `input_mode` | string, `live` | live, demo or replay; replay uses DemoApplication without inference |
+| `replay_path` | string, `""` | Replay JSON; defaults to poses.json next to the character |
 | `face_id` | integer, `0` | Nonnegative tracked face ID |
 | `input_topic` | string, `osf_data` | OSFData subscription topic |
 | `expression_topic` | string, `facial_expression` | External expression-command topic |
@@ -99,7 +101,9 @@ ros2 launch prootface_pkg face.launch.py \
 | `expression_topic`, `expression_transition` | `facial_expression`, `0.2` | Button input and transition duration |
 | `web_host`, `web_port`, `egl_platform` | Same as node | HTTP and graphics |
 | `backend` | `opencv` | `opencv`, `ws`, or `none` |
-| `start_receiver` | `true` | Start prootface_pkg/osf_input |
+| `input_mode`, `replay_path` | `live`, `""` | Input mode and optional replay file |
+| `start_dispatcher` | `true` | Start dispatcher; false reuses an existing one |
+| `start_receiver` | `true` | Start prootface_pkg/osf_input only in live mode |
 | `udp_host`, `udp_port` | `127.0.0.1`, `11573` | Prootface input bind address; port 0 is available for tests |
 | `panel_map` | `""` | Required actual coordinate-map JSON for `ws` |
 | `driver_strips` | `8` | Must match map and installed smileds build; does not configure driver strip count |
@@ -184,3 +188,27 @@ Zero-duration holds persist through speech and tracking loss until changed or
 restarted. Duplicate commands do not restart transitions or extend holds.
 The detailed geometry/composition contract is in the core
 [expression reference](https://github.com/infopcgood/prootface/blob/master/docs/EXPRESSIONS.md).
+
+## Performance and wiring conversion
+
+Both producers use std_msgs/msg/String JSON diagnostic messages, without changing
+the existing custom Image or any original interface:
+
+| Topic | Report |
+| --- | --- |
+| prootface/performance | Application, pipeline, render worker, native renderer and graphics implementation |
+| prootface/display_performance | Mapping, driver load/send times, received/sent rates and rejected count |
+
+Reports publish once per second on steady timers. Durations are bounded
+millisecond samples (mean/p50/p95/max); event counts are lifetime totals and rates
+cover up to the last five seconds. The face HTTP /api/performance returns the same
+face report. pose_age is measured at the producer before packing/publish.
+Existing Image has no timestamp: transport age and photon latency are not measured.
+leds_send wall time may reflect queueing rather than physical completion.
+
+prootface_pkg.panel_map.convert accepts explicitly ordered [side,column,row] or
+null entries, a validated visual layout, virtual width/height and actual driver
+counts. right_grid must explicitly be canonical or mirrored if any right-side
+entry is present. It preserves slot order, applies the supplied physical fit and
+produces a validated schema-1 AtlasMap. The CLI supports ordered --panel SIDE:id.txt
+files or an interleaved --wiring JSON array; see README for complete commands.

@@ -9,6 +9,42 @@ retain their pre-integration code and original entry points.
 [ROS API reference](API.md) lists topics, payload fields, read-only startup
 parameters, launch arguments, ownership and the LED mapping API.
 
+## Current model and CM4 measurements
+
+Update both repositories and install the core from its checkout as below. The face
+node now defaults to prootface/assets/current, including its matching style.
+A custom character path still overrides that default. Native replay does not
+need OpenSeeFace or a browser:
+
+```sh
+ros2 launch prootface_pkg face.launch.py input_mode:=replay backend:=none start_receiver:=false
+ros2 topic echo /prootface/performance --once
+```
+
+This runs the causal renderer and existing dispatcher. To drive both panels
+through the same CM4, select the WS adapter and your actual combined wiring map:
+
+```sh
+ros2 launch prootface_pkg face.launch.py input_mode:=replay backend:=ws \
+  panel_map:=/absolute/path/to/two-panel-map.json driver_strips:=ACTUAL_DRIVER_STRIP_COUNT
+ros2 topic echo /prootface/display_performance --once
+```
+
+Replace ACTUAL_DRIVER_STRIP_COUNT with the installed driver's value. The map must
+cover all physical output slots across both sides. After validating replay,
+change input_mode:=live. If the existing receiver is already running, add
+start_receiver:=false. If the existing dispatcher is running, add
+start_dispatcher:=false. Keep only one smileds output process active; leave the
+legacy face producer stopped while Prootface owns the screen. All existing
+packages and their entry points remain unchanged.
+
+The controller remains 24 Hz. Native timings separate deformation, draw/readback,
+display placement, queue waits, packing/publishing and pose age. The WS report
+separates map sampling, leds_set and leds_send and reports delivered/sent rates.
+The face report is also at http://127.0.0.1:8080/api/performance. Read the core
+[measurement guide](https://github.com/infopcgood/prootface/blob/master/docs/PERFORMANCE.md)
+for browser-vs-server diagnosis, native benchmarks and the limits of each timing.
+
 ## Install
 
 Use the same Python ABI/environment as rclpy. For WS hardware, that environment
@@ -21,8 +57,8 @@ On a Mesa-based Debian/Ubuntu system:
 sudo apt install libegl1 libgles2 libgl1-mesa-dri python3-numpy python3-pil python3-opencv python3-venv
 ```
 
-Install the separate public core checkout; do not copy private assets into either
-repository or into package data:
+Install the separate public core checkout. It includes the authorized current
+runtime model; original source archives and wearer recordings remain private:
 
 ```sh
 python3 -m venv --system-site-packages ~/prootface-venv
@@ -51,7 +87,7 @@ Check that log before drawing conclusions about on-device performance.
 
 ```sh
 ros2 launch prootface_pkg face.launch.py \
-  character:=/path/to/private/character.json \
+  character:=/path/to/custom/character.json \
   profile:=/path/to/private/calibration.json \
   backend:=opencv
 ```
@@ -72,6 +108,11 @@ poses longer. Default virtual per-side dimensions are 256x144; these are render
 canvas dimensions, not a statement about physical LED count or panel geometry.
 The atlas is twice the side width. Use `side_width` and `side_height` arguments
 to change it. `backend:=none` runs the full publisher without a window or driver.
+
+input_mode selects live (default), demo (scripted controls) or replay (pose file).
+replay_path overrides the default poses.json next to the character. Replay does
+not start the optional UDP adapter. The bundled style loads automatically when
+using the bundled character. start_dispatcher=false reuses an existing dispatcher.
 
 Other launch arguments: `style` (optional JSON of supported style parameters),
 `udp_host`, `udp_port`, `egl_platform` (`auto`, `surfaceless`, `default`), `web_host`
@@ -190,3 +231,38 @@ python3 -m unittest discover -s src/prootface_pkg/test -v
 
 Actual camera placement, wearer calibration, CM4 latency and physical LEDs still
 require device testing with the actual map and installed driver.
+
+## Build a combined map from existing ordered coordinates
+
+The legacy id.txt contains 1,200 ordered positions for one complete panel, not
+half of a two-panel display. Do not split its 50-column layout into two faces.
+The new converter preserves the supplied physical order and applies the same
+fixed fit as the browser review. It never determines wiring from an image.
+
+For a driver whose slots run through one whole panel and then the other, supply
+each panel's real ordered id file in that order:
+
+```sh
+python3 -m prootface_pkg.panel_map \
+  --layout "$HOME/prootface/assets/current/panel-layout.json" \
+  --panel left:/absolute/path/to/left-id.txt \
+  --panel right:/absolute/path/to/right-id.txt --right-grid canonical \
+  --strips ACTUAL_DRIVER_STRIP_COUNT --leds-per-strip ACTUAL_LEDS_PER_STRIP \
+  --side-width 256 --side-height 144 --output "$HOME/prootface/local/two-panel-map.json"
+```
+
+Use right-grid=canonical when right-id uses the original panel's column
+coordinates; use mirrored when its physical grid columns are reflected.
+This choice is required, not inferred. The anatomical right atlas is already
+rendered independently; the converter accounts for its view once.
+
+For interleaved/shared driver strips, use --wiring ordered-slots.json instead of
+--panel. That file is an array of ["left",column,row], ["right",column,row] or
+null in actual strip-major/LED-index order. A null is an unused/black slot.
+Both forms validate every populated lattice coordinate and require the combined
+slot count to equal strips times LEDs-per-strip. These values describe the
+installed driver build; the converter does not reconfigure it.
+
+If changing virtual render size, rebuild the map with the matching dimensions.
+For a different LED density or mounting fit, supply its measured layout first.
+The fabrication layout is not a physical wiring-order specification.

@@ -252,6 +252,56 @@ class ROSPipelineTests(unittest.TestCase):
             self.assertTrue(self.spin_until(lambda:display.rejected>before))
             self.assertEqual(node.rejected,0)
 
+    def test_native_replay_reaches_dispatcher_driver_and_reports_timings(self):
+        calls=[]
+        driver=SimpleNamespace(leds_init=lambda *args:None,leds_set=lambda data:calls.append(data),
+                               leds_send=lambda:None,leds_clear=lambda:None)
+        character=fixture(self.root)
+        replay=self.root/'poses.json'
+        replay.write_text(json.dumps([dict(blend_open=0),dict(blend_open=1)]))
+        mapping=dict(schema=1,side_width=32,side_height=32,leds_per_strip=2048,num_strips=1,
+            pixels=[[side,x,y] for side in ('left','right') for y in range(32) for x in range(32)])
+        map_path=self.root/'map.json';map_path.write_text(json.dumps(mapping))
+        with patch.dict(sys.modules,{'smileds':driver}):
+            self.add(ScreenDispatcherNode())
+            node=self.add(ProotfaceNode(parameter_overrides=parameters(character_path=str(character),
+                profile_path=str(self.root/'profile.json'),input_mode='replay',replay_path=str(replay),
+                side_width=32,side_height=32,web_port=0)))
+            display=self.add(AtlasDisplay(parameter_overrides=parameters(panel_map=str(map_path),
+                driver_strips=1,expected_side_width=32,expected_side_height=32)))
+            self.assertTrue(self.spin_until(lambda:len(calls)>=5,5))
+            self.assertGreater(len(set(calls)),1)
+            self.assertEqual(node.app.received,0)
+            self.assertEqual(node.app.mode,'replay')
+            with urllib.request.urlopen(f'http://127.0.0.1:{node.http.server_port}/api/performance') as response:
+                report=json.load(response)
+            self.assertGreater(report['pipeline']['counts']['published'],0)
+            self.assertGreater(report['worker']['counts']['rendered'],0)
+            self.assertIn('renderer',report['graphics'])
+            self.assertGreater(display.metrics.snapshot()['counts']['sent'],0)
+            self.assertIn('leds_send',display.metrics.snapshot()['timings'])
+
+    def test_installed_launch_uses_published_model_and_replay_without_receiver(self):
+        observer=self.add(Node('bundled_replay_observer'));frames=[]
+        observer.create_subscription(Image,'screen_display',lambda frame:frames.append(frame),1)
+        log_path=self.root/'bundled-launch.log'
+        with log_path.open('w') as log:
+            process=subprocess.Popen(['ros2','launch','prootface_pkg','face.launch.py',
+                'backend:=none','input_mode:=replay','web_port:=-1'],
+                stdout=log,stderr=subprocess.STDOUT)
+            try:
+                success=self.spin_until(lambda:bool(frames) or process.poll() is not None,30)
+                self.assertTrue(success and frames,log_path.read_text())
+                self.assertEqual((frames[-1].width,frames[-1].height),(512,144))
+                self.assertTrue(any(frames[-1].data))
+                self.assertFalse(frames[-1].flip_second_screen)
+                self.assertNotIn('prootface_osf_input_node',observer.get_node_names())
+            finally:
+                if process.poll() is None:process.send_signal(signal.SIGINT)
+                try:process.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    process.kill();process.wait();self.fail('Replay launch did not shut down: '+log_path.read_text())
+
     def test_installed_launch_starts_real_pipeline(self):
         character=fixture(self.root)
         probe=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);probe.bind(('127.0.0.1',0))
