@@ -30,3 +30,9 @@
   published assets/current model may be referenced externally; never copy private
   source archives or wearer recordings into this repository. Combined panel maps
   must follow explicit driver order and actual counts, never a guessed split.
+
+- The single-panel preset uses the checked-in full id.txt: 8 x 150 ordered slots,
+  explicit mirrored columns, anatomical left view and 256x144 virtual dimensions.
+  Keep its shipped map equal to conversion of those public inputs. Diagnose core
+  import failures using the actual node interpreter; never change the ROS ABI
+  merely to hide a stale or shadowed Python package.

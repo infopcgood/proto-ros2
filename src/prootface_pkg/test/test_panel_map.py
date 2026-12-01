@@ -36,3 +36,15 @@ class PanelMapTests(unittest.TestCase):
         result=convert(points,data,256,144,150,8,left_grid='mirrored')
         self.assertEqual(len(result['pixels']),1200)
         self.assertGreater(sum(p is not None for p in result['pixels']),1000)
+
+    def test_single_panel_preset_is_exactly_the_existing_ordered_map(self):
+        import json
+        from pathlib import Path
+        import prootface
+        root=Path(__file__).resolve().parents[2]
+        source=root/'proto_panel_display_pkg/proto_panel_display_pkg/id.txt'
+        layout=Path(prootface.__file__).resolve().parent.parent/'assets/current/panel-layout.json'
+        points=[['left',*map(int,line.split())] for line in source.read_text().splitlines() if line.strip()]
+        expected=convert(points,json.loads(layout.read_text()),256,144,150,8,left_grid='mirrored')
+        shipped=Path(__file__).resolve().parents[1]/'config/single-panel-256x144.json'
+        self.assertEqual(json.loads(shipped.read_text()),expected)

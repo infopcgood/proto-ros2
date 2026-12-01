@@ -281,12 +281,17 @@ class ROSPipelineTests(unittest.TestCase):
             self.assertGreater(display.metrics.snapshot()['counts']['sent'],0)
             self.assertIn('leds_send',display.metrics.snapshot()['timings'])
 
-    def test_installed_launch_uses_published_model_and_replay_without_receiver(self):
+    def test_installed_single_panel_launch_uses_published_model_without_receiver(self):
         observer=self.add(Node('bundled_replay_observer'));frames=[]
         observer.create_subscription(Image,'screen_display',lambda frame:frames.append(frame),1)
+        from ament_index_python.packages import get_package_share_directory
+        share=Path(get_package_share_directory('prootface_pkg'))
+        preset=json.loads((share/'config/single-panel-256x144.json').read_text())
+        self.assertEqual((preset['num_strips'],preset['leds_per_strip']),(8,150))
+        self.assertTrue(all(p is None or p[0]=='left' for p in preset['pixels']))
         log_path=self.root/'bundled-launch.log'
         with log_path.open('w') as log:
-            process=subprocess.Popen(['ros2','launch','prootface_pkg','face.launch.py',
+            process=subprocess.Popen(['ros2','launch','prootface_pkg','single_panel.launch.py',
                 'backend:=none','input_mode:=replay','web_port:=-1'],
                 stdout=log,stderr=subprocess.STDOUT)
             try:
@@ -301,6 +306,19 @@ class ROSPipelineTests(unittest.TestCase):
                 try:process.wait(timeout=15)
                 except subprocess.TimeoutExpired:
                     process.kill();process.wait();self.fail('Replay launch did not shut down: '+log_path.read_text())
+
+    def test_missing_core_submodule_reports_actual_interpreter_and_import_path(self):
+        shadow=self.root/'shadow';(shadow/'prootface').mkdir(parents=True)
+        (shadow/'prootface/__init__.py').write_text('# intentionally outdated core fixture')
+        environment=dict(os.environ)
+        environment['PYTHONPATH']=str(shadow)+os.pathsep+environment.get('PYTHONPATH','')
+        result=subprocess.run([sys.executable,'-c','import prootface_pkg.node'],env=environment,
+            stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=10,cwd=self.root)
+        self.assertNotEqual(result.returncode,0)
+        self.assertIn('Current Prootface core is unavailable to '+sys.executable,result.stdout)
+        self.assertIn(str(shadow/'prootface/__init__.py'),result.stdout)
+        self.assertIn('PYTHONPATH',result.stdout)
+        self.assertIn('prootface.demo',result.stdout)
 
     def test_installed_launch_starts_real_pipeline(self):
         character=fixture(self.root)

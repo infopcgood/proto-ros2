@@ -9,6 +9,48 @@ retain their pre-integration code and original entry points.
 [ROS API reference](API.md) lists topics, payload fields, read-only startup
 parameters, launch arguments, ownership and the LED mapping API.
 
+## Single-panel setup
+
+For one panel using the checked-in id.txt, use the included preset. It samples the
+anatomical left view into the original 1,200 slots (8 strips x 150 LEDs) and applies
+the documented column reflection. The fixed virtual view is 256x144. This uses
+the existing recorded wiring order, not a split or an invented two-panel map.
+
+Stop the previous launch with Ctrl+C first. In a terminal where your existing
+ROS installation is sourced, update both checkouts and rebuild only this package.
+For the reported Python 3.14 node:
+
+```sh
+cd ~/prootface
+git pull --ff-only
+cd ~/proto-ros2
+git pull --ff-only
+python3.14 -c 'from colcon_core.command import main; raise SystemExit(main())' build --symlink-install --packages-select prootface_pkg
+source install/setup.bash
+export PYTHONPATH="$HOME/prootface${PYTHONPATH:+:$PYTHONPATH}"
+python3.14 -c 'import sys, prootface.demo, prootface.offscreen; print(sys.executable); print(prootface.demo.__file__)'
+ros2 launch prootface_pkg single_panel.launch.py
+```
+
+The import check must print the demo.py under your updated checkout. The reported
+ModuleNotFoundError for prootface.demo means that the node interpreter resolved
+an outdated/shadowed core or a different environment from the updated checkout.
+Prepending the checkout fixes core selection without switching the Python ABI
+used by rclpy. For another node interpreter, use that exact interpreter instead
+of python3.14. A permanent editable install belongs in its ROS-compatible Python
+environment; system-wide pip installation is not required for the command above.
+
+The preset defaults to replay, WS output, 8 driver strips and the installed map;
+no map path is needed. The driver must use the original 8 x 150 configuration.
+Only one smileds output process should run. Use backend:=none to test without
+LEDs, backend:=opencv for a desktop window, input_mode:=live for OpenSeeFace, and
+start_dispatcher:=false when intentionally reusing an existing dispatcher.
+The existing face.launch.py and explicit custom/two-panel-map path remain available.
+
+The installed map is config/single-panel-256x144.json. It is reproducible with
+prootface_pkg.panel_map from the original id.txt, the published panel-layout.json,
+left-grid mirrored, 150 LEDs per strip, 8 strips, and a 256x144 virtual view.
+
 ## Current model and CM4 measurements
 
 Update both repositories and install the core from its checkout as below. The face

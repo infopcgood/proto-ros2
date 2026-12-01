@@ -213,3 +213,17 @@ must explicitly be canonical or mirrored if any right-side
 entry is present. It preserves slot order, applies the supplied physical fit and
 produces a validated schema-1 AtlasMap. The CLI supports ordered --panel SIDE:id.txt
 files or an interleaved --wiring JSON array; see README for complete commands.
+
+## Single-panel preset and core import failures
+
+ros2 launch prootface_pkg single_panel.launch.py uses the installed
+config/single-panel-256x144.json, the original ordered 8 x 150 panel mapping,
+anatomical left view, 256x144 virtual dimensions, replay input and WS output.
+It accepts backend (ws/opencv/none), input_mode (replay/live/demo),
+start_dispatcher and web_port. Existing launch and backend contracts are unchanged.
+
+A missing prootface submodule now reports sys.executable and the resolved core
+path before any renderer or driver is initialized. Use the node's actual Python
+ABI, update the checkout and set its source root on PYTHONPATH after sourcing ROS,
+or install the matching core into that interpreter's ROS-compatible environment.
+Missing third-party dependencies keep their own original import error.

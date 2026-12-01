@@ -13,15 +13,30 @@ from rclpy.node import Node
 from interface_pkg.msg import FacialExpression, Image, OSFData
 from interface_pkg.srv import ControlRequest
 from std_msgs.msg import String
-import prootface
-from prootface.demo import DemoApplication
-from prootface.metrics import Metrics
+import sys
+try:
+    import prootface
+    from prootface.demo import DemoApplication
+    from prootface.metrics import Metrics
 
-from prootface.offscreen import OffscreenRenderer
-from prootface.ros_input import measurement_from_ros
-from prootface.runtime import RenderWorker
-from prootface.server import Application, TRACKING_TIMEOUT, start_http
-from prootface.timing import ANIMATION_FPS
+    from prootface.offscreen import OffscreenRenderer
+    from prootface.ros_input import measurement_from_ros
+    from prootface.runtime import RenderWorker
+    from prootface.server import Application, TRACKING_TIMEOUT, start_http
+    from prootface.timing import ANIMATION_FPS
+except ModuleNotFoundError as exc:
+    if exc.name and (exc.name=='prootface' or exc.name.startswith('prootface.')):
+        origin=getattr(sys.modules.get('prootface'),'__file__',None)
+        raise RuntimeError(
+            f"Current Prootface core is unavailable to {sys.executable}. "
+            f"Loaded prootface from {origin!r}; missing {exc.name!r}. "
+            "Update the core checkout, source ROS, then prepend ~/prootface "
+            "to PYTHONPATH, or install the core with this exact interpreter "
+            "inside its ROS-compatible virtual environment. "
+            "See prootface_pkg/README.md: Single-panel setup."
+        ) from exc
+    raise
+
 
 
 class ProotfaceNode(Node):
