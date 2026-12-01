@@ -240,18 +240,23 @@ The new converter preserves the supplied physical order and applies the same
 fixed fit as the browser review. It never determines wiring from an image.
 
 For a driver whose slots run through one whole panel and then the other, supply
-each panel's real ordered id file in that order:
+each panel's real ordered id file in that order (the example's left-grid flag
+matches the repository's legacy id.txt):
 
 ```sh
 python3 -m prootface_pkg.panel_map \
   --layout "$HOME/prootface/assets/current/panel-layout.json" \
-  --panel left:/absolute/path/to/left-id.txt \
+  --panel left:/absolute/path/to/left-id.txt --left-grid mirrored \
   --panel right:/absolute/path/to/right-id.txt --right-grid canonical \
   --strips ACTUAL_DRIVER_STRIP_COUNT --leds-per-strip ACTUAL_LEDS_PER_STRIP \
   --side-width 256 --side-height 144 --output "$HOME/prootface/local/two-panel-map.json"
 ```
 
-Use right-grid=canonical when right-id uses the original panel's column
+The checked-in legacy id.txt's columns are reflected relative to the supplied
+fabrication layout; --left-grid mirrored maps all its 1,200 sites. The default
+left-grid canonical is for coordinates already using the fabrication direction.
+
+Use right-grid=canonical when right-id uses the fabrication layout's column
 coordinates; use mirrored when its physical grid columns are reflected.
 This choice is required, not inferred. The anatomical right atlas is already
 rendered independently; the converter accounts for its view once.

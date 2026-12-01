@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: infopcgood/prootface
-          ref: ed1ffb0659b991b5392e1843fba15a15617cb74e
+          ref: 93bf610e53467ed0d70799795b1b518fdde19e2d
           path: core
       - name: Install build and rendering dependencies
         run: |

@@ -9,10 +9,12 @@ from prootface.demo import validate_panel_layout
 from .atlas_mapping import AtlasMap
 
 
-def convert(coordinates, layout, width, height, leds_per_strip, strips, right_grid=None):
+def convert(coordinates, layout, width, height, leds_per_strip, strips, right_grid=None, left_grid='canonical'):
     layout=validate_panel_layout(layout)
     if any(type(v) is not int or v<=0 for v in (width,height,leds_per_strip,strips)):
         raise ValueError('Dimensions and driver counts must be positive integers')
+    if left_grid not in ('canonical','mirrored'):
+        raise ValueError('left_grid must be canonical or mirrored')
     if right_grid not in (None,'canonical','mirrored'):
         raise ValueError('right_grid must be canonical or mirrored')
     if not isinstance(coordinates,list) or len(coordinates)!=leds_per_strip*strips:
@@ -21,12 +23,12 @@ def convert(coordinates, layout, width, height, leds_per_strip, strips, right_gr
     axes=[sorted({p[k] for p in points}) for k in (0,1)]
     if any(len(a)<2 for a in axes):
         raise ValueError('Visual layout must contain a two-dimensional LED lattice')
-    pitch=[statistics.median(b-a for a,b in zip(axis,axis[1:])) for axis in axes]
+    pitch=[statistics.median(b-a for a,b in zip(axis,axis[1:]) if b-a>1e-3) for axis in axes]
     lookup={}
     for point in points:
         raw=[(point[k]-axes[k][0])/pitch[k] for k in (0,1)]
         cell=tuple(round(v) for v in raw)
-        if any(abs(raw[k]-cell[k])>1e-5 for k in (0,1)) or cell in lookup:
+        if any(abs(raw[k]-cell[k])>1e-3 for k in (0,1)) or cell in lookup:
             raise ValueError('Layout is not a uniform lattice; supply a measured atlas map directly')
         lookup[cell]=point
     last_column=max(c[0] for c in lookup)
@@ -40,11 +42,11 @@ def convert(coordinates, layout, width, height, leds_per_strip, strips, right_gr
                 or any(type(v) is not int for v in entry[1:])):
             raise ValueError('Entries must be [left|right, grid_column, grid_row] or null')
         side,x,y=entry
-        if side=='right':
-            if right_grid is None:
-                raise ValueError('Choose right_grid explicitly: canonical or mirrored')
-            if right_grid=='mirrored':
-                x=last_column-x
+        if side=='right' and right_grid is None:
+            raise ValueError('Choose right_grid explicitly: canonical or mirrored')
+        orientation=left_grid if side=='left' else right_grid
+        if orientation=='mirrored':
+            x=last_column-x
         if (x,y) not in lookup:
             raise ValueError('Coordinate is not a populated site in the supplied layout: '+str(entry))
         mm=lookup[x,y]
@@ -66,6 +68,7 @@ def main(argv=None):
     inputs.add_argument('--panel',action='append',help='SIDE:id.txt; files concatenated in exactly this driver order')
     inputs.add_argument('--wiring',type=Path,help='JSON array of [side,column,row] or null in actual strip-major order')
     p.add_argument('--layout',type=Path,required=True)
+    p.add_argument('--left-grid',choices=['canonical','mirrored'],default='canonical')
     p.add_argument('--right-grid',choices=['canonical','mirrored'])
     p.add_argument('--side-width',type=int,default=256)
     p.add_argument('--side-height',type=int,default=144)
@@ -82,7 +85,7 @@ def main(argv=None):
                 x,y=map(int,line.split())
                 coordinates.append([side,x,y])
         result=convert(coordinates,json.loads(args.layout.read_text()),args.side_width,args.side_height,
-                       args.leds_per_strip,args.strips,args.right_grid)
+                       args.leds_per_strip,args.strips,args.right_grid,args.left_grid)
         args.output.parent.mkdir(parents=True,exist_ok=True)
         args.output.write_text(json.dumps(result,separators=(',',':'))+'\n')
     except (OSError,ValueError,TypeError,KeyError) as exc:

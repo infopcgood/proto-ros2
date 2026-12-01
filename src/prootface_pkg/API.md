@@ -208,7 +208,8 @@ leds_send wall time may reflect queueing rather than physical completion.
 
 prootface_pkg.panel_map.convert accepts explicitly ordered [side,column,row] or
 null entries, a validated visual layout, virtual width/height and actual driver
-counts. right_grid must explicitly be canonical or mirrored if any right-side
+counts. left_grid defaults to canonical and may explicitly be mirrored. right_grid
+must explicitly be canonical or mirrored if any right-side
 entry is present. It preserves slot order, applies the supplied physical fit and
 produces a validated schema-1 AtlasMap. The CLI supports ordered --panel SIDE:id.txt
 files or an interleaved --wiring JSON array; see README for complete commands.

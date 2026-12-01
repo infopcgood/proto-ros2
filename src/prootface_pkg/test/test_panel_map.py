@@ -21,3 +21,18 @@ class PanelMapTests(unittest.TestCase):
             ([['left',9,0]],1,1,None),([['left',True,0]],1,1,None)]:
             with self.assertRaises(ValueError):
                 convert(coordinates,layout(),2,2,leds,strips,right)
+
+    def test_checked_in_single_panel_id_requires_its_explicit_column_reflection(self):
+        import json
+        from pathlib import Path
+        import prootface
+        root=Path(__file__).resolve().parents[2]
+        source=root/'proto_panel_display_pkg/proto_panel_display_pkg/id.txt'
+        layout_path=Path(prootface.__file__).resolve().parent.parent/'assets/current/panel-layout.json'
+        points=[['left',*map(int,line.split())] for line in source.read_text().splitlines() if line.strip()]
+        data=json.loads(layout_path.read_text())
+        with self.assertRaises(ValueError):
+            convert(points,data,256,144,150,8)
+        result=convert(points,data,256,144,150,8,left_grid='mirrored')
+        self.assertEqual(len(result['pixels']),1200)
+        self.assertGreater(sum(p is not None for p in result['pixels']),1000)
