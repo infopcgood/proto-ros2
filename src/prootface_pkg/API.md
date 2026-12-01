@@ -231,3 +231,24 @@ path before any renderer or driver is initialized. Use the node's actual Python
 ABI, update the checkout and set its source root on PYTHONPATH after sourcing ROS,
 or install the matching core into that interpreter's ROS-compatible environment.
 Missing third-party dependencies keep their own original import error.
+
+## Native-driver preflight and fail-fast output
+
+AtlasDisplay's startup-only check_smi_devices parameter defaults true. It opens
+and closes /dev/mem (read/write) and /dev/vcio (read-only) before importing and
+initializing the upstream driver. Access failures raise with the path and uid.
+The adapter logs each native stage, enables fatal-stack reporting, verifies
+leds_num_strips when available and rejects a False leds_init result. A legacy
+unspecified None init result remains supported. Failed initialization never sets
+started and does not call leds_clear.
+
+The face and single-panel launches expose check_smi_devices. False is for
+explicit custom/recording drivers, not for bypassing standard driver permissions.
+In WS mode, LED-backend exit shuts down the face launch. Other backend modes
+retain their lifecycles. No original package is changed.
+
+ros2 run prootface_pkg driver_check prints Python/architecture/module metadata
+and device modes/access without loading the native driver. --query-driver
+opts into import/count query; --initialize opts into checked initialization
+and clearing. --strips (8), --leds-per-strip (150) and --brightness (3) describe
+the intended driver configuration. No privilege escalation is performed.

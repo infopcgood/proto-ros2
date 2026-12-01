@@ -1,6 +1,7 @@
 """Explicit Prootface pipeline; legacy launch.sh remains available."""
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
+from launch.actions import DeclareLaunchArgument,EmitEvent
+from launch.events import Shutdown
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
@@ -14,7 +15,7 @@ def generate_launch_description():
                   web_host='127.0.0.1',web_port='8080',egl_platform='auto',
                   start_receiver='true',udp_host='127.0.0.1',udp_port='11573',face_id='0',input_topic='osf_data',
                   expression_topic='facial_expression',expression_transition='0.2',
-                  input_mode='live',replay_path='',start_dispatcher='true')
+                  input_mode='live',replay_path='',start_dispatcher='true',check_smi_devices='true')
     arguments=[DeclareLaunchArgument(k,default_value=v,**({'choices':['opencv','ws','none']} if k=='backend' else {})) for k,v in defaults.items()]
     value=lambda name:LaunchConfiguration(name)
     integer=lambda name:ParameterValue(value(name),value_type=int)
@@ -38,6 +39,8 @@ def generate_launch_description():
         Node(package='prootface_pkg',executable='atlas_display',condition=backend('ws'),
              output='screen',parameters=[{'panel_map':text('panel_map'),'driver_strips':integer('driver_strips'),
                  'brightness':integer('brightness'),'expected_side_width':integer('side_width'),
-                 'expected_side_height':integer('side_height')}]),
+                 'expected_side_height':integer('side_height'),
+                 'check_smi_devices':ParameterValue(value('check_smi_devices'),value_type=bool)}],
+             on_exit=[EmitEvent(event=Shutdown(reason='WS LED backend exited; stopping face pipeline'))]),
     ]
     return LaunchDescription(arguments+nodes)

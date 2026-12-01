@@ -25,8 +25,8 @@ cd ~/prootface
 git pull --ff-only
 cd ~/proto-ros2
 git pull --ff-only
-python3.14 -c 'from colcon_core.command import main; raise SystemExit(main())' build --symlink-install --packages-select prootface_pkg
-source install/setup.bash
+python3.14 -c 'from colcon_core.command import main; raise SystemExit(main())' build --packages-select prootface_pkg --build-base build-prootface-copy --install-base install-prootface-copy
+source install-prootface-copy/setup.bash
 ros2 launch prootface_pkg single_panel.launch.py
 ```
 
@@ -314,3 +314,51 @@ installed driver build; the converter does not reconfigure it.
 If changing virtual render size, rebuild the map with the matching dimensions.
 For a different LED density or mounting fit, supply its measured layout first.
 The fabrication layout is not a physical wiring-order specification.
+
+## Native LED crashes and GPU device permissions
+
+An atlas_display exit code of -11 is a native segmentation fault. A successful
+screen-control grant does not establish that the LED backend is alive. GPU EGL
+permission errors are separate: a renderer reporting llvmpipe is using software.
+
+The WS adapter now checks that /dev/mem can be opened read/write and /dev/vcio can
+be opened before invoking the upstream SMI driver. It logs import, compiled strip
+count, native initialization and readiness stages, with Python fatal-stack
+reporting enabled. Where leds_num_strips exists, the installed driver's count
+must match the map before initialization. A False initialization result fails
+without calling leds_clear on an uninitialized driver. WS backend exit shuts down
+this launch's face pipeline, rather than leaving an invisible renderer running.
+
+After updating/rebuilding the package, this command only inspects the environment;
+it does not import smileds, initialize hardware, map registers or send LED data:
+
+```sh
+ros2 run prootface_pkg driver_check
+```
+
+--query-driver explicitly imports the module and queries its compiled strip
+count. --initialize explicitly checks device access, imports/initializes the
+native driver and clears it. Each step is flushed to the terminal before native
+calls, so a remaining fault identifies its stage. These options are intended for
+a powered, available device with one hardware owner.
+
+The upstream SMI driver maps raw peripheral memory and uses the VideoCore
+mailbox. Its mapping failure handler can print and continue into invalid memory,
+so access failures may appear as a segmentation fault. GPIO membership alone
+does not establish raw-memory access. Establish the actual device ownership and
+capabilities; keep any needed privilege limited to the LED backend, not the
+entire ROS pipeline or Python installation.
+
+For GPU permission errors, inspect id and ls -l /dev/dri/renderD128 /dev/dri/card0.
+On systems where those nodes belong to render/video, add the operating user to
+the corresponding groups and start a new login session. Verify that Offscreen
+graphics reports hardware rendering afterward. These GPU groups do not solve
+SMI /dev/mem access or native-driver compatibility.
+
+check_smi_devices defaults true. Set false only for an explicitly compatible
+custom driver with different device access, or recording test drivers. It is not
+a remedy for failed permissions on the standard SMI driver.
+
+Source: https://github.com/mayhem/smi_leds (python/libsmi_leds.c and
+smi_leds/rpi_dma_utils.c). The public CI uses recording drivers, with hardware
+device checks explicitly disabled; physical access still requires device testing.

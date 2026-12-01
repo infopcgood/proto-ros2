@@ -12,6 +12,7 @@ from std_msgs.msg import String
 import json
 from prootface.metrics import Metrics
 from .atlas_mapping import AtlasMap
+from .driver_check import check_smi_devices,driver_strip_count,check_init_result,enable_fault_trace
 
 
 class AtlasDisplay(Node):
@@ -28,7 +29,7 @@ class AtlasDisplay(Node):
         try:
             defaults = dict(
                 panel_map='', brightness=3, driver_strips=8, stale_timeout=1.0,
-                expected_side_width=0, expected_side_height=0,
+                expected_side_width=0, expected_side_height=0,check_smi_devices=True,
             )
             for key, value in defaults.items():
                 self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
@@ -46,11 +47,25 @@ class AtlasDisplay(Node):
             self.stale_timeout = float(self.get_parameter('stale_timeout').value)
             if not math.isfinite(self.stale_timeout) or self.stale_timeout <= 0:
                 raise ValueError('stale_timeout must be finite and positive')
+            enable_fault_trace()
+            if self.get_parameter('check_smi_devices').value:
+                self.get_logger().info('SMI preflight: checking /dev/mem and /dev/vcio access')
+                check_smi_devices()
+            self.get_logger().info('SMI stage: importing smileds')
             import smileds
             self.driver = smileds
-            self.driver.leds_init(self.mapping.leds_per_strip,
-                                  self.get_parameter('brightness').value)
+            self.get_logger().info('SMI driver: '+str(getattr(smileds,'__file__','module path unavailable')))
+            actual=driver_strip_count(smileds,self.mapping.num_strips)
+            if actual is None:
+                self.get_logger().warning('Driver has no leds_num_strips API; using the explicitly configured strip count')
+            else:
+                self.get_logger().info('SMI driver compiled strips: '+str(actual))
+            self.get_logger().info('SMI stage: leds_init')
+            result=self.driver.leds_init(self.mapping.leds_per_strip,
+                                         self.get_parameter('brightness').value)
+            check_init_result(result)
             self.started = True
+            self.get_logger().info(f'SMI ready: {self.mapping.num_strips} strips x {self.mapping.leds_per_strip} LEDs')
             self.subscription = self.create_subscription(Image, 'screen_display', self.on_frame, 1)
             self.performance_pub=self.create_publisher(String,'prootface/display_performance',1)
             self.performance_timer=self.create_timer(1.,self.publish_performance,

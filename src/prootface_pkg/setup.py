@@ -14,4 +14,5 @@ setup(name='prootface_pkg',version='0.1.0',packages=find_packages(exclude=['test
           'prootface = prootface_pkg.node:main',
           'osf_input = prootface_pkg.osf_input:main',
           'atlas_display = prootface_pkg.atlas_display:main',
+          'driver_check = prootface_pkg.driver_check:main',
           'preview_display = prootface_pkg.preview_display:main']})

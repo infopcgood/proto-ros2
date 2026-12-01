@@ -189,7 +189,7 @@ class ROSPipelineTests(unittest.TestCase):
         path = self.root/'map.json'
         path.write_text(json.dumps(mapping))
         with patch.dict(sys.modules, {'smileds': driver}):
-            display = self.add(AtlasDisplay(parameter_overrides=parameters(
+            display = self.add(AtlasDisplay(parameter_overrides=parameters(check_smi_devices=False,
                 panel_map=str(path), driver_strips=1, stale_timeout=.05, use_sim_time=True)))
             frame = Image()
             frame.width, frame.height = 2, 1
@@ -210,7 +210,7 @@ class ROSPipelineTests(unittest.TestCase):
             mapping=dict(schema=1,side_width=64,side_height=64,leds_per_strip=1,num_strips=8,
                          pixels=[['left',32,32],['right',32,32],None,None,None,None,None,None])
             map_path=self.root/'map.json';map_path.write_text(json.dumps(mapping))
-            display=self.add(AtlasDisplay(parameter_overrides=parameters(panel_map=str(map_path))))
+            display=self.add(AtlasDisplay(parameter_overrides=parameters(check_smi_devices=False,panel_map=str(map_path))))
             observer=self.add(Node('pipeline_test_observer'));frames=[]
             observer.create_subscription(Image,'screen_display',lambda frame:frames.append(frame),1)
             source=observer.create_publisher(Image,'request_screen_display',1)
@@ -267,7 +267,7 @@ class ROSPipelineTests(unittest.TestCase):
             node=self.add(ProotfaceNode(parameter_overrides=parameters(character_path=str(character),
                 profile_path=str(self.root/'profile.json'),input_mode='replay',replay_path=str(replay),
                 side_width=32,side_height=32,web_port=0)))
-            display=self.add(AtlasDisplay(parameter_overrides=parameters(panel_map=str(map_path),
+            display=self.add(AtlasDisplay(parameter_overrides=parameters(check_smi_devices=False,panel_map=str(map_path),
                 driver_strips=1,expected_side_width=32,expected_side_height=32)))
             self.assertTrue(self.spin_until(lambda:len(calls)>=5,5))
             self.assertGreater(len(set(calls)),1)
@@ -345,6 +345,62 @@ import prootface_pkg.node
         self.assertIn(str(shadow/'prootface/__init__.py'),result.stdout)
         self.assertIn('PYTHONPATH',result.stdout)
         self.assertIn('prootface.demo',result.stdout)
+
+    def test_smi_preflight_denial_prevents_all_native_driver_calls(self):
+        path=self.root/'map.json'
+        path.write_text(json.dumps(dict(schema=1,side_width=1,side_height=1,
+            leds_per_strip=1,num_strips=1,pixels=[['left',0,0]])))
+        calls=[]
+        driver=SimpleNamespace(leds_init=lambda *args:calls.append('init'),
+                               leds_clear=lambda:calls.append('clear'))
+        with patch.dict(sys.modules,{'smileds':driver}):
+            with patch('prootface_pkg.atlas_display.check_smi_devices',side_effect=RuntimeError('test access denied')):
+                with self.assertRaisesRegex(RuntimeError,'test access denied'):
+                    AtlasDisplay(parameter_overrides=parameters(panel_map=str(path),driver_strips=1))
+        self.assertEqual(calls,[])
+
+    def test_driver_rejects_strip_mismatch_and_false_init_without_clearing(self):
+        path=self.root/'map.json'
+        path.write_text(json.dumps(dict(schema=1,side_width=1,side_height=1,
+            leds_per_strip=1,num_strips=1,pixels=[['left',0,0]])))
+        for strips,exception in ((2,ValueError),(1,RuntimeError)):
+            calls=[];clears=[]
+            driver=SimpleNamespace(leds_num_strips=lambda:strips,
+                leds_init=lambda *args:calls.append(args) or False,
+                leds_clear=lambda:clears.append(True))
+            with patch.dict(sys.modules,{'smileds':driver}):
+                with self.assertRaises(exception):
+                    AtlasDisplay(parameter_overrides=parameters(check_smi_devices=False,
+                        panel_map=str(path),driver_strips=1))
+            self.assertEqual(clears,[])
+            self.assertEqual(len(calls),int(strips==1))
+
+    def test_ws_driver_failure_stops_the_launch(self):
+        import prootface
+        core_root=Path(prootface.__file__).resolve().parent.parent
+        fake=self.root/'fake_driver';fake.mkdir()
+        (fake/'smileds.py').write_text("""
+def leds_num_strips(): return 8
+def leds_init(*args): return False
+def leds_clear(): raise AssertionError("unexpected clear")
+""")
+        environment=dict(os.environ)
+        environment['PYTHONPATH']=str(fake)+os.pathsep+environment.get('PYTHONPATH','')
+        log_path=self.root/'failed-driver.log'
+        with log_path.open('w') as log:
+            process=subprocess.Popen(['ros2','launch','prootface_pkg','single_panel.launch.py',
+                'backend:=ws','web_port:=-1','check_smi_devices:=false','core_root:='+str(core_root)],
+                stdout=log,stderr=subprocess.STDOUT,env=environment)
+            try:
+                process.wait(timeout=30)
+                text=log_path.read_text()
+                self.assertIn('leds_init returned False',text)
+                self.assertNotIn('AssertionError: unexpected clear',text)
+            except subprocess.TimeoutExpired:
+                process.send_signal(signal.SIGINT)
+                try:process.wait(timeout=10)
+                except subprocess.TimeoutExpired:process.kill();process.wait()
+                self.fail('Launch kept running after the WS backend failed: '+log_path.read_text())
 
     def test_installed_launch_starts_real_pipeline(self):
         character=fixture(self.root)
