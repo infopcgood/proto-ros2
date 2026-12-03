@@ -1,4 +1,5 @@
 """Dense WS panel output with an explicit map; legacy display entry stays intact."""
+import json
 import math
 import time
 
@@ -9,10 +10,10 @@ from rclpy.clock_type import ClockType
 from rclpy.node import Node
 from interface_pkg.msg import Image
 from std_msgs.msg import String
-import json
 from prootface.metrics import Metrics
+
 from .atlas_mapping import AtlasMap
-from .driver_check import check_smi_devices,driver_strip_count,check_init_result,enable_fault_trace
+from .driver_check import check_init_result, check_smi_devices, driver_strip_count, enable_fault_trace
 
 
 class AtlasDisplay(Node):
@@ -25,11 +26,10 @@ class AtlasDisplay(Node):
         self._closed = False
         self.rejected = 0
         self.metrics = Metrics()
-        self.previous_frame = None
         try:
             defaults = dict(
                 panel_map='', brightness=3, driver_strips=8, stale_timeout=1.0,
-                expected_side_width=0, expected_side_height=0,check_smi_devices=True,
+                expected_side_width=0, expected_side_height=0, check_smi_devices=True,
             )
             for key, value in defaults.items():
                 self.declare_parameter(key, value, ParameterDescriptor(read_only=True))
@@ -47,42 +47,46 @@ class AtlasDisplay(Node):
             self.stale_timeout = float(self.get_parameter('stale_timeout').value)
             if not math.isfinite(self.stale_timeout) or self.stale_timeout <= 0:
                 raise ValueError('stale_timeout must be finite and positive')
-            enable_fault_trace()
-            if self.get_parameter('check_smi_devices').value:
-                self.get_logger().info('SMI preflight: checking /dev/mem and /dev/vcio access')
-                check_smi_devices()
-            self.get_logger().info('SMI stage: importing smileds')
-            import smileds
-            self.driver = smileds
-            self.get_logger().info('SMI driver: '+str(getattr(smileds,'__file__','module path unavailable')))
-            actual=driver_strip_count(smileds,self.mapping.num_strips)
-            if actual is None:
-                self.get_logger().warning('Driver has no leds_num_strips API; using the explicitly configured strip count')
-            else:
-                self.get_logger().info('SMI driver compiled strips: '+str(actual))
-            self.get_logger().info('SMI stage: leds_init')
-            result=self.driver.leds_init(self.mapping.leds_per_strip,
-                                         self.get_parameter('brightness').value)
-            check_init_result(result)
-            self.started = True
-            self.get_logger().info(f'SMI ready: {self.mapping.num_strips} strips x {self.mapping.leds_per_strip} LEDs')
+            self._start_driver()
             self.subscription = self.create_subscription(Image, 'screen_display', self.on_frame, 1)
-            self.performance_pub=self.create_publisher(String,'prootface/display_performance',1)
-            self.performance_timer=self.create_timer(1.,self.publish_performance,
-                clock=Clock(clock_type=ClockType.STEADY_TIME))
-            self.timer = self.create_timer(
-                .1, self.watchdog, clock=Clock(clock_type=ClockType.STEADY_TIME)
-            )
+            self.performance_pub = self.create_publisher(String, 'prootface/display_performance', 1)
+            steady_clock = Clock(clock_type=ClockType.STEADY_TIME)
+            self.performance_timer = self.create_timer(1.0, self.publish_performance, clock=steady_clock)
+            self.timer = self.create_timer(0.1, self.watchdog, clock=steady_clock)
         except BaseException:
             self.destroy_node()
             raise
 
+    def _start_driver(self):
+        logger = self.get_logger()
+        enable_fault_trace()
+        if self.get_parameter('check_smi_devices').value:
+            logger.info('SMI preflight: checking /dev/mem and /dev/vcio access')
+            check_smi_devices()
+        logger.info('SMI stage: importing smileds')
+        import smileds
+
+        self.driver = smileds
+        driver_path = getattr(smileds, '__file__', 'module path unavailable')
+        logger.info(f'SMI driver: {driver_path}')
+        strips = driver_strip_count(smileds, self.mapping.num_strips)
+        if strips is None:
+            logger.warning('Driver has no leds_num_strips API; using the explicitly configured strip count')
+        else:
+            logger.info(f'SMI driver compiled strips: {strips}')
+        logger.info('SMI stage: leds_init')
+        result = self.driver.leds_init(self.mapping.leds_per_strip, self.get_parameter('brightness').value)
+        check_init_result(result)
+        self.started = True
+        logger.info(f'SMI ready: {self.mapping.num_strips} strips x {self.mapping.leds_per_strip} LEDs')
+
     def publish_performance(self):
-        message=String();message.data=json.dumps(self.metrics.snapshot())
+        message = String()
+        message.data = json.dumps(self.metrics.snapshot())
         self.performance_pub.publish(message)
 
     def on_frame(self, message):
-        started=time.perf_counter()
+        started = time.perf_counter()
         self.metrics.event('received')
         try:
             payload = self.mapping.rgb_bytes(
@@ -92,20 +96,20 @@ class AtlasDisplay(Node):
             self.rejected += 1
             self.metrics.event('rejected')
             return
-        mapped=time.perf_counter()
+        mapped = time.perf_counter()
         self.driver.leds_set(payload)
-        loaded=time.perf_counter()
+        loaded = time.perf_counter()
         self.driver.leds_send()
-        sent=time.perf_counter()
-        self.metrics.observe('mapping',(mapped-started)*1000)
-        self.metrics.observe('leds_set',(loaded-mapped)*1000)
-        self.metrics.observe('leds_send',(sent-loaded)*1000)
-        self.metrics.observe('callback_work',(sent-started)*1000)
+        sent = time.perf_counter()
+        self.metrics.observe('mapping', (mapped - started) * 1000)
+        self.metrics.observe('leds_set', (loaded - mapped) * 1000)
+        self.metrics.observe('leds_send', (sent - loaded) * 1000)
+        self.metrics.observe('callback_work', (sent - started) * 1000)
         self.metrics.event('sent')
+        previous_frame = self.last_frame
         self.last_frame = time.monotonic()
-        if self.previous_frame is not None:
-            self.metrics.observe('frame_interval',(self.last_frame-self.previous_frame)*1000)
-        self.previous_frame=self.last_frame
+        if previous_frame is not None:
+            self.metrics.observe('frame_interval', (self.last_frame - previous_frame) * 1000)
         self.cleared = False
 
     def watchdog(self):
@@ -119,7 +123,7 @@ class AtlasDisplay(Node):
             return
         self._closed = True
         try:
-            if hasattr(self,'performance_timer'):
+            if hasattr(self, 'performance_timer'):
                 self.performance_timer.cancel()
             if self.started:
                 self.started = False
