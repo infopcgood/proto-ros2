@@ -18,6 +18,25 @@ import zlib
 
 from .driver_check import environment_report
 
+STRIP_END_LEDS = 6
+
+
+def strip_pattern(strip_index, strip_count, leds_per_strip, mark_ends=False):
+    """Return full driver-order RGB bytes with just one strip selected."""
+    if mark_ends:
+        inner_leds = leds_per_strip - 2 * STRIP_END_LEDS
+        if inner_leds < 0:
+            raise ValueError('The strip-end test needs at least 12 LEDs per strip')
+        selected = (
+            bytes((0, 255, 0)) * STRIP_END_LEDS
+            + bytes(3 * inner_leds)
+            + bytes((0, 0, 255)) * STRIP_END_LEDS
+        )
+    else:
+        selected = bytes((0, 0, 255)) * leds_per_strip
+    stride = 3 * leds_per_strip
+    return bytes(strip_index * stride) + selected + bytes((strip_count - strip_index - 1) * stride)
+
 
 class Report:
     def __init__(self, directory):
@@ -122,9 +141,11 @@ def run(args, report, supplied_driver=None, physical_override=False):
 
     report.data['configuration'] = dict(core_root=args.core_root, panel_map=args.panel_map,
                                          fps=args.fps, software_only=args.software_only,
-                                         live_topic=args.live_topic)
+                                         live_topic=args.live_topic, strip_ends=args.strip_ends)
     report.save()
     mapping = AtlasMap.load(args.panel_map)
+    if args.strip_ends and mapping.leds_per_strip < 2 * STRIP_END_LEDS:
+        raise ValueError('--strip-ends needs at least 12 LEDs per strip')
     if args.profile:
         profile = Profile.from_dict(json.loads(args.profile.read_text()))
     else:
@@ -254,11 +275,14 @@ def run(args, report, supplied_driver=None, physical_override=False):
                 driver.leds_set(data);driver.leds_send();spin(min(.1,max(0.,deadline-time.monotonic())))
         for color in ((255,0,0),(0,255,0),(0,0,255)):
             raw_frame(bytes(color)*slots,args.pattern_seconds)
+        if args.strip_ends:
+            print('Strip ends in driver order. Green marks the first six slots and blue marks the last six.', flush=True)
+        strip_seconds = args.pattern_seconds if args.strip_ends else .15
         for strip in range(mapping.num_strips):
-            data = bytearray(slots*3)
-            start=strip*mapping.leds_per_strip*3
-            data[start:start+mapping.leds_per_strip*3] = bytes((0,0,255))*mapping.leds_per_strip
-            raw_frame(data,.15)
+            if args.strip_ends:
+                print(f'Strip {strip + 1} of {mapping.num_strips}', flush=True)
+            data = strip_pattern(strip, mapping.num_strips, mapping.leds_per_strip, args.strip_ends)
+            raw_frame(data, strip_seconds)
         driver.leds_clear()
         observe(report,'physical_rgb','Did the panel show red, green, blue and moving sections?',physical,args.non_interactive)
 
@@ -392,6 +416,8 @@ def main(argv=None):
     parser.add_argument('--seconds',type=float,default=6.)
     parser.add_argument('--live-seconds',type=float,default=3.)
     parser.add_argument('--pattern-seconds',type=float,default=.8)
+    parser.add_argument('--strip-ends',action='store_true',
+                        help='Mark each strip’s first six green and last six blue for --pattern-seconds')
     parser.add_argument('--brightness',type=int,default=3)
     args=parser.parse_args(argv)
     if not args.live_topic.startswith('/'):

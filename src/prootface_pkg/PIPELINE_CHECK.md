@@ -91,6 +91,19 @@ performed once, and the same live helper is used by the production AtlasDisplay
 adapter during the routed stages. Diagnostic IPC and shared-executor overhead
 mean these throughput values are not production benchmarks.
 
+## Locate the start and end of a strip
+
+```sh
+python3.14 src/prootface_pkg/tools/check_pipeline.py --sudo-driver --skip-live \
+  --strip-ends --pattern-seconds 3
+```
+
+After the solid colors, the checker prints each strip number and displays its
+first six driver slots in green and its last six in blue. Each strip stays
+selected for the configured pattern duration. Compare the dark positions to
+the green or blue group. The colors mark electrical order even when the strips
+turn or reverse direction on the panel.
+
 ## Useful options
 
 ```sh

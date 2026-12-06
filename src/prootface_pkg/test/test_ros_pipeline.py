@@ -446,10 +446,12 @@ raise SystemExit(pipeline_check.main(sys.argv[3:]))
 """
         result=subprocess.run([sys.executable,'-c',script,str(driver),str(self.root/'driver.log'),
             '--core-root',str(core_root),'--report-dir',str(report),'--software-only','--non-interactive',
-            '--skip-live','--seconds','2.5','--pattern-seconds','0.1'],
+            '--skip-live','--seconds','2.5','--pattern-seconds','0.1','--strip-ends'],
             stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=50)
         self.assertEqual(result.returncode,0,result.stdout)
+        self.assertIn('Strip 8 of 8', result.stdout)
         data=json.loads((report/'report.json').read_text())
+        self.assertTrue(data['configuration']['strip_ends'])
         checks={c['stage']:c for c in data['checks']}
         for stage in ('dispatcher_and_map','udp_to_native_output','http_and_timings','tracking_loss'):
             self.assertEqual(checks[stage]['status'],'PASS',result.stdout)

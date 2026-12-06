@@ -13,10 +13,23 @@ from prootface.calibration import Profile, Range
 from prootface.model import retarget
 from prootface.openseeface import decode_packet
 from prootface_pkg._pipeline_driver import DriverLink
-from prootface_pkg.pipeline_check import Report, observe, synthetic_packet
+from prootface_pkg.pipeline_check import Report, observe, strip_pattern, synthetic_packet
 
 
 class PipelineCheckTests(unittest.TestCase):
+    def test_strip_end_markers_address_each_output_in_driver_order(self):
+        green = bytes((0, 255, 0))
+        blue = bytes((0, 0, 255))
+        for index in range(8):
+            data = strip_pattern(index, 8, 150, mark_ends=True)
+            strips = [data[start:start+450] for start in range(0, len(data), 450)]
+            self.assertEqual(len(strips), 8)
+            self.assertEqual(strips[index], green*6 + bytes(138*3) + blue*6)
+            self.assertTrue(all(strip == bytes(450) for i, strip in enumerate(strips) if i != index))
+        self.assertEqual(strip_pattern(0, 1, 150), blue*150)
+        with self.assertRaises(ValueError):
+            strip_pattern(0, 1, 11, mark_ends=True)
+
     def fixture(self,root,strips=8,crash=False):
         marker=root/'calls.txt'
         module=root/'smileds.py'
