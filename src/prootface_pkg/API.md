@@ -252,3 +252,20 @@ and device modes/access without loading the native driver. --query-driver
 opts into import/count query; --initialize opts into checked initialization
 and clearing. --strips (8), --leds-per-strip (150) and --brightness (3) describe
 the intended driver configuration. No privilege escalation is performed.
+
+## Complete diagnostic pipeline
+
+The source wrapper tools/check_pipeline.py loads current source without another
+colcon install. pipeline_check is also a console entry point after installation.
+See PIPELINE_CHECK.md for flags, stage boundaries, physical confirmation and exit
+codes. A private diagnostic ROS namespace uses the production OSFInput,
+ProotfaceNode, original ScreenDispatcherNode and AtlasDisplay classes. An optional
+privileged native helper speaks a bounded JSON-pipe protocol and never imports
+ROS; the parent renderer stays in the original account. No global permission
+changes or driver installs are performed. Reports default under ignored local/.
+
+AtlasDisplay now accepts an optional keyword-only Python driver object. Normal
+ROS startup still imports smileds and performs its existing preflight. The check
+supplies the isolated helper proxy and explicitly disables parent SMI checks;
+actual device checks occur in the hardware-owning child. Standalone behavior
+and original package/interface definitions are unchanged.

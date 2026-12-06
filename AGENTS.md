@@ -36,3 +36,8 @@
   Keep its shipped map equal to conversion of those public inputs. Diagnose core
   import failures using the actual node interpreter; never change the ROS ABI
   merely to hide a stale or shadowed Python package.
+
+- The full-pipeline diagnostic uses a private ROS namespace and isolated native
+  helper. Keep driver-only elevation explicit, validate native buffer sizes and
+  never infer visible LEDs from successful API calls. The normal renderer/ROS
+  process must retain its user account. Reports and observations stay private.

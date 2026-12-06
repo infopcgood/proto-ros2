@@ -1,0 +1,98 @@
+# Complete pipeline check with physical output
+
+Stop the previous LED-output launch with Ctrl+C first. Use the same ROS-sourced
+terminal and Python interpreter as your working installation. For the reported
+Python 3.14 installation:
+
+```sh
+cd ~/proto-ros2
+git pull --ff-only
+source install-prootface-copy/setup.bash
+python3.14 src/prootface_pkg/tools/check_pipeline.py --sudo-driver
+```
+
+No new colcon build is needed: the wrapper loads the updated Prootface package
+from this checkout and the core from ~/prootface. Existing generated ROS messages
+and rclpy must already be installed/sourced. Use --core-root for another checkout.
+
+This runs a low-brightness test, with 3 percent brightness by default. Only the
+isolated native LED helper may run through sudo; ROS, controller, EGL renderer and
+HTTP stay in the original user process. Sudo may prompt once to authorize that
+helper. The helper uses the same Python executable and the exact installed
+smileds module file discovered by the user process. It imports no ROS modules.
+Without --sudo-driver it runs with current permissions and reports access failures.
+
+## Stages
+
+1. Python/core/render dependencies, map dimensions and explicit driver slot count.
+2. Existing external /osf_data: valid messages for the selected face. Start your
+   normal OpenSeeFace tracker/receiver beforehand to test this live boundary.
+3. Driver import in a child, compiled strip query, /dev/mem and /dev/vcio checks,
+   and native initialization. Unsupported counts fail before any pixel send.
+4. Direct red, green and blue, then one physical strip at a time. This isolates
+   electrical/native-driver output from rendering and ROS.
+5. The original dispatcher and real AtlasDisplay map/RGB path: a ROS Image passes
+   screen-control ownership, request_screen_display and screen_display.
+6. Generated OpenSeeFace UDP datagrams pass the actual OSFInput decoder/publisher,
+   OSFData subscriber, calibrated causal controller, expression banks, EGL worker,
+   dispatcher, mapping and native LED sends. The current model opens, widens and
+   rounds while external expression commands change its emotion.
+7. The real HTTP performance endpoint, stale-input relaxation, render queue/drop
+   counters, atlas changes and output rate.
+8. If live OSFData was found, it is relayed into the same tested controller and
+   output path for a live movement check. Camera/Hailo inference internals and
+   camera-to-photon latency are not claimed by observing OSFData alone.
+
+The ROS diagnostic graph has a private /prootface_check_PID namespace. It does
+not take control of your normal dispatcher. No original package is modified.
+Known ROS LED-output owners cause the test to stop; other non-ROS GPIO owners
+cannot be detected, so stop those before starting. All input/output is generated
+for this check except the explicitly identified external live source.
+
+## Physical confirmation
+
+After the colors and the animated face, answer whether you actually saw them.
+Successful driver calls do not prove that a physical panel lit up. Without a
+human observation the physical stage is UNVERIFIED, even if every send succeeds.
+The helper clears an idle display after three seconds and attempts a clear on
+normal completion or interruption. A fatal hardware/driver failure can prevent
+clearing; the report does not treat a cleanup request as proof of physical state.
+
+The helper receives only validated full-size RGB payloads and narrow driver
+operations through private pipes. A native crash does not crash the ROS checker.
+Native stderr/fatal-stack traces go into native-driver.log. Initialization is
+performed once, and the same live helper is used by the production AtlasDisplay
+adapter during the routed stages. Diagnostic IPC and shared-executor overhead
+mean these throughput values are not production benchmarks.
+
+## Useful options
+
+```sh
+# Tracker not ready: still check generated UDP through the real panel.
+python3.14 src/prootface_pkg/tools/check_pipeline.py --sudo-driver --skip-live
+
+# Entire software graph and generated UDP, explicitly without LEDs.
+python3.14 src/prootface_pkg/tools/check_pipeline.py --software-only --skip-live --non-interactive
+```
+
+--live-topic must be absolute (default /osf_data); --face-id defaults zero.
+--profile reads a wearer calibration, but the test uses a private diagnostic copy
+and never writes the source profile. --panel-map accepts an actual custom wiring
+map; the default is the checked-in single-panel 8 x 150 map at 256x144 per view.
+--fps selects held 24/12/6 presentation. --brightness is bounded to 1..10 percent.
+--seconds controls the generated face sequence (default 6); --live-seconds
+controls each external-input observation window (default 3).
+
+## Report
+
+The terminal names every stage. report.json and any error.log/native-driver.log
+are saved under ~/prootface/local/pipeline-check-TIMESTAMP-PID (ignored by Git).
+Use --report-dir to choose another private location. No recording or environment
+report is uploaded or committed. Send report.json and the relevant error log
+when asking for help; there is no need to rerun the full pipeline repeatedly.
+
+Exit code 0 means the requested scope passed (possibly with timing warnings),
+1 means a stage failed, and 2 means physical observation is incomplete. Without
+--skip-live, missing external tracker data is a failure, but the remaining
+generated-input and physical tests still run to isolate the fault. Software-only
+mode explicitly skips visible-output claims. JSON results distinguish each case.

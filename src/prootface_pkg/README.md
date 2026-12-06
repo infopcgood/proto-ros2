@@ -9,6 +9,13 @@ retain their pre-integration code and original entry points.
 [ROS API reference](API.md) lists topics, payload fields, read-only startup
 parameters, launch arguments, ownership and the LED mapping API.
 
+## Whole pipeline and physical panel test
+
+[PIPELINE_CHECK.md](PIPELINE_CHECK.md) provides a single script covering live
+OSFData availability, generated UDP, the current renderer, dispatcher, mapping
+and real low-brightness LEDs. It runs directly from the checkout and can elevate
+only an isolated LED helper. Physical success requires your observation.
+
 ## Single-panel setup
 
 For one panel using the checked-in id.txt, use the included preset. It samples the

@@ -1,0 +1,111 @@
+import io
+import json
+from pathlib import Path
+import tempfile
+import time
+import unittest
+from contextlib import redirect_stdout
+
+from prootface.calibration import Profile, Range
+from prootface.model import retarget
+from prootface.openseeface import decode_packet
+from prootface_pkg._pipeline_driver import DriverLink
+from prootface_pkg.pipeline_check import Report, observe, synthetic_packet
+
+
+class PipelineCheckTests(unittest.TestCase):
+    def fixture(self,root,strips=8,crash=False):
+        marker=root/'calls.txt'
+        module=root/'smileds.py'
+        text='''import os,signal
+from pathlib import Path
+marker=Path(MARKER)
+def record(text):
+    with marker.open('a') as f:f.write(text+'\\n')
+def leds_num_strips(): return STRIPS
+def leds_init(*args):
+    record('init')
+    CRASH
+    return True
+def leds_set(data): record('set:'+str(len(data)))
+def leds_send(): record('send')
+def leds_clear(): record('clear')
+'''.replace('MARKER',repr(str(marker))).replace('STRIPS',str(strips)).replace(
+    'CRASH','os.kill(os.getpid(),signal.SIGSEGV)' if crash else 'pass')
+        module.write_text(text)
+        return module,marker
+
+    def test_real_pipe_transport_exact_bytes_and_cleanup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);module,marker=self.fixture(root)
+            link=DriverLink(module,root/'driver.log',8,150,skip_devices=True)
+            try:
+                self.assertEqual(link.metadata['strips'],8)
+                self.assertTrue(link.leds_init(150,3))
+                link.leds_init(150,3)
+                link.leds_set(bytes((10,20,30))*1200);link.leds_send()
+                self.assertEqual(link.last_stats['bytes'],3600)
+                self.assertTrue(link.last_stats['nonzero'])
+                with self.assertRaises(ValueError):link.leds_set(b'bad')
+            finally:link.close()
+            calls=marker.read_text().splitlines()
+            self.assertEqual(calls.count('init'),1)
+            self.assertIn('set:3600',calls)
+            self.assertEqual(calls[-1],'clear')
+
+    def test_strip_mismatch_never_initializes_hardware(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);module,marker=self.fixture(root,16)
+            with self.assertRaisesRegex(RuntimeError,'16 strips'):
+                DriverLink(module,root/'driver.log',8,150,skip_devices=True)
+            self.assertFalse(marker.exists())
+
+    def test_native_crash_is_contained_and_logged(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);module,marker=self.fixture(root,crash=True)
+            link=DriverLink(module,root/'driver.log',8,150,skip_devices=True,timeout=2.)
+            try:
+                with self.assertRaisesRegex(RuntimeError,'helper'):
+                    link.leds_init(150,3)
+            finally:link.close()
+            self.assertIn('leds_init',(root/'driver.log').read_text())
+            self.assertEqual(marker.read_text().splitlines(),['init'])
+
+    def test_idle_child_clears_without_waiting_for_human_input(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory);module,marker=self.fixture(root)
+            link=DriverLink(module,root/'driver.log',8,150,skip_devices=True,idle_timeout=.1)
+            try:
+                link.leds_init(150,3);link.leds_set(bytes([10])*3600);link.leds_send()
+                deadline=time.monotonic()+2
+                while time.monotonic()<deadline and 'clear' not in marker.read_text():
+                    time.sleep(.02)
+                self.assertIn('clear',marker.read_text())
+                link.leds_set(bytes(3600));link.leds_send()
+                self.assertFalse(link.last_stats['nonzero'])
+            finally:link.close()
+
+    def test_no_physical_pass_is_inferred_from_driver_calls(self):
+        with tempfile.TemporaryDirectory() as directory,redirect_stdout(io.StringIO()):
+            report=Report(Path(directory))
+            report.add('software','PASS','test')
+            observe(report,'light','Seen?',True,True)
+            self.assertEqual(report.finish(),2)
+            data=json.loads((Path(directory)/'report.json').read_text())
+            self.assertEqual(data['result'],'INCOMPLETE')
+            self.assertEqual(data['checks'][-1]['status'],'UNVERIFIED')
+
+    def test_synthetic_packets_respect_calibration_and_cover_articulation(self):
+        profile=Profile()
+        profile.ranges['open']=Range(1.,2.,0.)
+        profile.ranges['width']=Range(2.,3.,1.)
+        controls=[]
+        for phase in range(4):
+            records=decode_packet(synthetic_packet(profile,phase),time.monotonic())
+            self.assertEqual(len(records),1)
+            self.assertTrue(records[0].valid)
+            controls.append(retarget(records[0],profile))
+        self.assertEqual(controls[0]['seal'],1)
+        self.assertGreater(controls[1]['opening'],.7)
+        self.assertGreater(controls[2]['spread'],.8)
+        self.assertGreater(controls[3]['rounding'],.8)

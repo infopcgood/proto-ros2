@@ -16,7 +16,7 @@ from .driver_check import check_smi_devices,driver_strip_count,check_init_result
 
 
 class AtlasDisplay(Node):
-    def __init__(self, **kwargs):
+    def __init__(self, *, driver=None, **kwargs):
         super().__init__('prootface_atlas_display_node', **kwargs)
         self.started = False
         self.driver = None
@@ -48,14 +48,16 @@ class AtlasDisplay(Node):
             if not math.isfinite(self.stale_timeout) or self.stale_timeout <= 0:
                 raise ValueError('stale_timeout must be finite and positive')
             enable_fault_trace()
-            if self.get_parameter('check_smi_devices').value:
+            if driver is None and self.get_parameter('check_smi_devices').value:
                 self.get_logger().info('SMI preflight: checking /dev/mem and /dev/vcio access')
                 check_smi_devices()
-            self.get_logger().info('SMI stage: importing smileds')
-            import smileds
-            self.driver = smileds
-            self.get_logger().info('SMI driver: '+str(getattr(smileds,'__file__','module path unavailable')))
-            actual=driver_strip_count(smileds,self.mapping.num_strips)
+            if driver is None:
+                self.get_logger().info('SMI stage: importing smileds')
+                import smileds
+                driver = smileds
+            self.driver = driver
+            self.get_logger().info('SMI driver: '+str(getattr(driver,'__file__','module path unavailable')))
+            actual=driver_strip_count(driver,self.mapping.num_strips)
             if actual is None:
                 self.get_logger().warning('Driver has no leds_num_strips API; using the explicitly configured strip count')
             else:

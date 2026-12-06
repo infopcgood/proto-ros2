@@ -402,6 +402,42 @@ def leds_clear(): raise AssertionError("unexpected clear")
                 except subprocess.TimeoutExpired:process.kill();process.wait()
                 self.fail('Launch kept running after the WS backend failed: '+log_path.read_text())
 
+    def test_pipeline_check_script_exercises_udp_ros_egl_and_isolated_driver_pipe(self):
+        import prootface
+        core_root=Path(prootface.__file__).resolve().parent.parent
+        driver=self.root/'smileds.py'
+        driver.write_text("""
+def leds_num_strips(): return 8
+def leds_init(*args): return True
+def leds_set(data): pass
+def leds_send(): pass
+def leds_clear(): pass
+""")
+        report=self.root/'pipeline-report'
+        script="""
+import sys
+from prootface_pkg import pipeline_check
+from prootface_pkg._pipeline_driver import DriverLink
+driver,log_path=sys.argv[1:3]
+pipeline_check.RecordingDriver=lambda strips:DriverLink(driver,log_path,strips,150,skip_devices=True)
+raise SystemExit(pipeline_check.main(sys.argv[3:]))
+"""
+        result=subprocess.run([sys.executable,'-c',script,str(driver),str(self.root/'driver.log'),
+            '--core-root',str(core_root),'--report-dir',str(report),'--software-only','--non-interactive',
+            '--skip-live','--seconds','2.5','--pattern-seconds','0.1'],
+            stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,timeout=50)
+        self.assertEqual(result.returncode,0,result.stdout)
+        data=json.loads((report/'report.json').read_text())
+        checks={c['stage']:c for c in data['checks']}
+        for stage in ('dispatcher_and_map','udp_to_native_output','http_and_timings','tracking_loss'):
+            self.assertEqual(checks[stage]['status'],'PASS',result.stdout)
+        self.assertEqual(checks['physical_face']['status'],'SKIP')
+        self.assertEqual(checks['external_osf_input']['status'],'SKIP')
+        self.assertGreater(checks['udp_to_native_output']['distinct_atlas_frames'],1)
+        self.assertGreater(checks['udp_to_native_output']['max_aperture'],.1)
+        self.assertEqual(data['last_driver_send']['bytes'],3600)
+        self.assertIn('send_ms',data['last_driver_send'])
+
     def test_installed_launch_starts_real_pipeline(self):
         character=fixture(self.root)
         probe=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);probe.bind(('127.0.0.1',0))
