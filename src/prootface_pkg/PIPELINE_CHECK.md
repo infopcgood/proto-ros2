@@ -17,8 +17,8 @@ and rclpy must already be installed/sourced. Use --core-root for another checkou
 
 This runs a low-brightness test, with 3 percent brightness by default. Only the
 isolated native LED helper may run through sudo; ROS, controller, EGL renderer and
-HTTP stay in the original user process. Sudo may prompt once to authorize that
-helper. The helper uses the same Python executable and the exact installed
+HTTP stay in the original user process. Run from an interactive terminal so sudo can authenticate the helper command
+on the controlling terminal. The helper uses the same Python executable and the exact installed
 smileds module file discovered by the user process. It imports no ROS modules.
 Without --sudo-driver it runs with current permissions and reports access failures.
 
@@ -60,7 +60,9 @@ clearing; the report does not treat a cleanup request as proof of physical state
 
 The helper receives only validated full-size RGB payloads and narrow driver
 operations through private pipes. A native crash does not crash the ROS checker.
-Native stderr/fatal-stack traces go into native-driver.log. Initialization is
+Native stderr and fatal stack traces go into native-driver.log. If the helper
+exits during startup, the checker shows the failed stage, exit code and recent
+stderr in the terminal. Initialization is
 performed once, and the same live helper is used by the production AtlasDisplay
 adapter during the routed stages. Diagnostic IPC and shared-executor overhead
 mean these throughput values are not production benchmarks.

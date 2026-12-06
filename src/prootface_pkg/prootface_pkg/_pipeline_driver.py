@@ -56,7 +56,9 @@ class DriverLink:
         self.events = []
         self.timeout = timeout
         self.elevated = elevate and os.geteuid()!=0
-        self.log = open(log_path, 'ab', buffering=0)
+        self.log_path = Path(log_path)
+        self.log = self.log_path.open('ab', buffering=0)
+        self.log_start = os.fstat(self.log.fileno()).st_size
         command = [sys.executable, '-I', str(Path(__file__).resolve()), '--worker',
                    '--module-file', str(module_file), '--strips', str(strips),
                    '--leds', str(leds), '--brightness', str(brightness),'--idle',str(idle_timeout)]
@@ -64,14 +66,14 @@ class DriverLink:
             command.append('--skip-devices')
         try:
             if self.elevated:
-                subprocess.run(['sudo', '-v'] if prompt else ['sudo', '-n', '-v'], check=True)
-                # Only the native child is privileged. It imports no ROS modules.
-                command = ['sudo', '-n', '--', 'env',
-                           'LD_LIBRARY_PATH='+os.environ.get('LD_LIBRARY_PATH', ''), *command]
+                # Keep the controlling terminal available. Authenticate the
+                # actual command instead of reusing a ticket after setsid().
+                command = ['sudo', *([] if prompt else ['-n']), '--', *command]
             self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                            stderr=self.log, bufsize=0,start_new_session=True)
+                                            stderr=self.log, bufsize=0, start_new_session=not self.elevated)
             self.reader = Lines(self.process.stdout)
-            self.metadata = self._reply()
+            startup_timeout = max(timeout, 120.) if self.elevated and prompt else timeout
+            self.metadata = self._reply(startup_timeout)
             actual = self.metadata['strips']
             if actual is None:
                 raise RuntimeError('Driver has no compiled-strip query; physical buffer size cannot be verified')
@@ -83,8 +85,22 @@ class DriverLink:
             self.close()
             raise
 
-    def _reply(self):
-        deadline = time.monotonic()+self.timeout
+    def _failure(self, reason):
+        stage = self.events[-1]['event'] if self.events else 'starting the helper'
+        detail = f'LED helper {reason} while {stage} (exit {self.process.poll()})'
+        try:
+            with self.log_path.open('rb') as log:
+                end = log.seek(0, os.SEEK_END)
+                log.seek(max(self.log_start, end-4096))
+                lines = log.read().decode(errors='replace').strip().splitlines()
+        except OSError:
+            lines = []
+        if lines:
+            detail += '\n' + '\n'.join(lines[-8:])
+        return RuntimeError(f'{detail}\nFull log: {self.log_path}')
+
+    def _reply(self, timeout=None):
+        deadline = time.monotonic()+(self.timeout if timeout is None else timeout)
         try:
             while True:
                 message = self.reader.read(max(.001, deadline-time.monotonic()))
@@ -95,20 +111,29 @@ class DriverLink:
                 if not message.get('ok'):
                     raise RuntimeError(message.get('error', 'Native LED helper failed'))
                 return message.get('result')
-        except (EOFError, TimeoutError) as exc:
-            code = self.process.poll()
-            raise RuntimeError(f'LED helper stopped or hung (exit {code}); inspect native-driver.log') from exc
+        except EOFError as exc:
+            try:
+                self.process.wait(timeout=.2)
+            except subprocess.TimeoutExpired:
+                pass
+            raise self._failure('closed its response pipe') from exc
+        except TimeoutError as exc:
+            raise self._failure('timed out') from exc
 
     def _call(self, operation, **values):
         if self.process.poll() is not None:
-            raise RuntimeError(f'LED helper exited with code {self.process.returncode}; inspect native-driver.log')
+            raise self._failure('exited')
         data = (json.dumps(dict(operation=operation, **values))+'\n').encode()
         remaining=memoryview(data)
-        while remaining:
-            written=self.process.stdin.write(remaining)
-            if not written:raise BrokenPipeError('LED helper input closed')
-            remaining=remaining[written:]
-        self.process.stdin.flush()
+        try:
+            while remaining:
+                written = self.process.stdin.write(remaining)
+                if not written:
+                    raise BrokenPipeError('LED helper input closed')
+                remaining = remaining[written:]
+            self.process.stdin.flush()
+        except BrokenPipeError as exc:
+            raise self._failure('closed its input pipe') from exc
         return self._reply()
 
     def leds_init(self, leds, brightness):
@@ -142,18 +167,14 @@ class DriverLink:
                     process.wait(timeout=4)
             except (OSError, subprocess.TimeoutExpired):
                 if process.poll() is None:
-                    if self.elevated:
-                        # This process group was created exclusively for our
-                        # sudo child. sudo forwards TERM to its command too.
-                        subprocess.run(['sudo','-n','--','kill','-TERM','--','-'+str(process.pid)],
-                                       stdout=subprocess.DEVNULL,stderr=self.log,timeout=2)
-                        try:process.wait(timeout=2)
-                        except subprocess.TimeoutExpired:
-                            subprocess.run(['sudo','-n','--','kill','-KILL','--','-'+str(process.pid)],
-                                           stdout=subprocess.DEVNULL,stderr=self.log,timeout=2)
-                    else:
+                    # Signal only this command. With sudo, the monitor forwards
+                    # TERM. The terminal's process group includes the checker.
+                    process.terminate()
+                    try:
+                        process.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
                         process.kill()
-                    process.wait(timeout=3)
+                        process.wait(timeout=3)
             if hasattr(self, 'reader'):
                 self.reader.close()
             process.stdout.close()

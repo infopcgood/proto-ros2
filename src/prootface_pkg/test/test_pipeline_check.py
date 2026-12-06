@@ -1,10 +1,13 @@
 import io
 import json
+import os
 from pathlib import Path
+import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 from prootface.calibration import Profile, Range
 from prootface.model import retarget
@@ -59,6 +62,42 @@ def leds_clear(): record('clear')
             with self.assertRaisesRegex(RuntimeError,'16 strips'):
                 DriverLink(module,root/'driver.log',8,150,skip_devices=True)
             self.assertFalse(marker.exists())
+
+    def test_interactive_sudo_authenticates_the_helper_in_the_same_session(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module, _ = self.fixture(root)
+            sudo = root/'sudo'
+            sudo.write_text(
+                f'#!{sys.executable}\n'
+                'import os,sys\n'
+                f'assert os.getsid(0) == {os.getsid(0)}, "sudo lost the login session"\n'
+                'assert sys.argv[1] == "--", "interactive sudo must allow a password prompt"\n'
+                'os.execv(sys.argv[2],sys.argv[2:])\n'
+            )
+            sudo.chmod(0o700)
+            with patch.dict(os.environ, {'PATH': f'{root}{os.pathsep}{os.environ["PATH"]}'}):
+                with patch('prootface_pkg._pipeline_driver.os.geteuid', return_value=1000):
+                    link = DriverLink(module, root/'driver.log', 8, 150,
+                                      elevate=True, prompt=True, skip_devices=True)
+            try:
+                self.assertEqual(link.metadata['strips'], 8)
+            finally:
+                link.close()
+
+    def test_startup_failure_reports_exit_stage_and_current_stderr(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            module = root/'smileds.py'
+            module.write_text('import os\nos.write(2,b"missing native library\\n")\nos._exit(1)\n')
+            log = root/'driver.log'
+            log.write_text('stale error from another run\n')
+            with self.assertRaises(RuntimeError) as result:
+                DriverLink(module, log, 8, 150, skip_devices=True)
+            self.assertIn('while import (exit 1)', str(result.exception))
+            self.assertIn('missing native library', str(result.exception))
+            self.assertIn(str(log), str(result.exception))
+            self.assertNotIn('stale error from another run', str(result.exception))
 
     def test_native_crash_is_contained_and_logged(self):
         with tempfile.TemporaryDirectory() as directory:
