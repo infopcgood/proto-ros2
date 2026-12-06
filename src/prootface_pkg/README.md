@@ -61,6 +61,18 @@ left-grid mirrored, 150 LEDs per strip, 8 strips, and a 256x144 virtual view.
 
 ## Current model and CM4 measurements
 
+After updating the core checkout and restarting a live face node, let it follow
+sustained smiles and frowns from the existing OpenSeeFace stream:
+
+```sh
+ros2 topic pub --once /facial_expression interface_pkg/msg/FacialExpression \
+  "{type: emotion, expression: auto, override_time: 0.0}"
+```
+
+An explicit expression command takes over until you send auto again. The choice
+uses the existing topic and authored expression banks. Live tracking, mouth
+articulation and blinks share the same controller as before.
+
 Update both repositories and install the core from its checkout as below. The face
 node now defaults to prootface/assets/current, including its matching style.
 A custom character path still overrides that default. Native replay does not

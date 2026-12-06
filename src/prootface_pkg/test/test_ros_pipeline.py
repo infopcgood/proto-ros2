@@ -179,6 +179,20 @@ class ROSPipelineTests(unittest.TestCase):
         publisher.publish(command)
         self.assertTrue(self.spin_until(lambda: node.expression_rejected == 1))
         self.assertEqual(node.app.snapshot['expression']['parts']['mouth']['selected'], 'angry')
+        # The same command interface can hand expression selection back to
+        # valid, sustained measurements from the UDP receiver.
+        command.expression = 'auto'
+        publisher.publish(command)
+        smile = packet(mouth_open=.9, mouth_corner_updown_left=.8, mouth_corner_updown_right=.75)
+        self.assertTrue(self.spin_until(
+            lambda: node.app.snapshot.get('pose', {}).get('blend_expr_happy_open', 0) > .5,
+            3, smile, address,
+        ))
+        self.assertTrue(node.app.snapshot['expression']['follow_face'])
+        self.assertTrue(self.spin_until(
+            lambda: node.app.snapshot['expression']['parts']['mouth']['selected'] == 'neutral',
+            2,
+        ))
 
     def test_panel_watchdog_uses_wall_progress_with_simulated_ros_time_paused(self):
         clears = []

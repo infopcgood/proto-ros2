@@ -21,9 +21,10 @@
 - Update integration docs/status at milestones and publish using expected head
   SHAs. Never force-push over concurrent changes.
 
-- Expressions are externally selected through the existing FacialExpression
-  interface. Do not add emotion inference or modify existing packages to route
-  button events. Keep expression state independent of speech and tracking loss.
+- Expression commands use the existing FacialExpression interface. Follow face
+  is opt-in and follows sustained visible tracking cues through the same core.
+  Keep speech independent of bank selection and preserve manual selections
+  during tracking loss. Leave the original ROS interfaces and packages intact.
 
 - Performance diagnostics and native pose replay belong in prootface_pkg. Keep
   software stage timing distinct from photon latency. The core's intentionally
