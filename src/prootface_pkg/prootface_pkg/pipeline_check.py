@@ -10,6 +10,7 @@ from pathlib import Path
 import socket
 import struct
 import sys
+import tempfile
 import time
 import traceback
 from urllib.request import urlopen
@@ -21,7 +22,7 @@ from .driver_check import environment_report
 class Report:
     def __init__(self, directory):
         self.directory = directory
-        directory.mkdir(parents=True, exist_ok=True)
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.data = dict(started=datetime.now().astimezone().isoformat(), checks=[],
                          scope='Diagnostic graph; only the LED helper may be elevated. '
                                'Physical light requires human observation; no photon latency is measured. '
@@ -46,6 +47,9 @@ class Report:
         self.data['finished'] = datetime.now().astimezone().isoformat()
         self.save()
         print(f'\n{self.data["result"]}: {self.directory/"report.json"}', flush=True)
+        for status in ('FAIL','UNVERIFIED'):
+            names=[item['stage'] for item in self.data['checks'] if item['status']==status]
+            if names:print(status+': '+', '.join(names),flush=True)
         return code
 
 
@@ -126,8 +130,10 @@ def run(args, report, supplied_driver=None, physical_override=False):
     else:
         profile = Profile()
     # Always use a separate diagnostic copy; the user's profile is never written.
-    profile_path = report.directory/'diagnostic-profile.json'
-    profile.save(profile_path)
+    descriptor,name=tempfile.mkstemp(prefix='diagnostic-profile-',suffix='.json',dir=report.directory)
+    profile_path=Path(name)
+    with os.fdopen(descriptor,'w') as output:
+        json.dump(profile.to_dict(),output,indent=2)
     report.add('environment_and_map', 'PASS', 'Core, render dependencies and explicit map loaded',
                python=sys.executable, slots=mapping.leds_per_strip*mapping.num_strips,
                strips=mapping.num_strips, leds_per_strip=mapping.leds_per_strip,

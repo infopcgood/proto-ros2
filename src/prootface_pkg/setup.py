@@ -16,5 +16,4 @@ setup(name='prootface_pkg',version='0.1.0',packages=find_packages(exclude=['test
           'atlas_display = prootface_pkg.atlas_display:main',
           'driver_check = prootface_pkg.driver_check:main',
           'pipeline_check = prootface_pkg.pipeline_check:main',
-          'pipeline_check = prootface_pkg.pipeline_check:main',
           'preview_display = prootface_pkg.preview_display:main']})
