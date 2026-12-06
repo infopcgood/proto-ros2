@@ -402,6 +402,28 @@ def leds_clear(): raise AssertionError("unexpected clear")
                 except subprocess.TimeoutExpired:process.kill();process.wait()
                 self.fail('Launch kept running after the WS backend failed: '+log_path.read_text())
 
+    def test_pipeline_check_reports_missing_generated_ros_interfaces_before_driver(self):
+        import prootface
+        core_root = Path(prootface.__file__).resolve().parent.parent
+        report = self.root/'missing-interface-report'
+        script = """
+import sys
+from prootface_pkg import pipeline_check
+sys.modules['interface_pkg'] = None
+raise SystemExit(pipeline_check.main(sys.argv[1:]))
+"""
+        result = subprocess.run(
+            [sys.executable, '-c', script, '--core-root', str(core_root),
+             '--report-dir', str(report), '--sudo-driver', '--skip-live', '--non-interactive'],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        checks = json.loads((report/'report.json').read_text())['checks']
+        self.assertEqual(checks[-1]['stage'], 'ros_imports')
+        self.assertEqual(checks[-1]['missing_module'], 'interface_pkg')
+        self.assertIn('source ~/proto-ros2/install/setup.bash', result.stdout)
+        self.assertFalse((report/'native-driver.log').exists())
+
     def test_pipeline_check_script_exercises_udp_ros_egl_and_isolated_driver_pipe(self):
         import prootface
         core_root=Path(prootface.__file__).resolve().parent.parent

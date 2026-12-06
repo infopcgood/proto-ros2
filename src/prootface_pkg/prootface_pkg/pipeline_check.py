@@ -143,13 +143,26 @@ def run(args, report, supplied_driver=None, physical_override=False):
     nodes, executor, context = [], None, None
     try:
         # ROS preflight precedes GPIO ownership or privileged-child startup.
-        import rclpy
-        from rclpy.executors import SingleThreadedExecutor
-        from rclpy.node import Node
-        from rclpy.parameter import Parameter
-        from interface_pkg.msg import Image, OSFData, FacialExpression
-        from interface_pkg.srv import ControlRequest
-        from screen_dispatcher_pkg.screen_dispatcher import ScreenDispatcherNode
+        try:
+            import rclpy
+            from rclpy.executors import SingleThreadedExecutor
+            from rclpy.node import Node
+            from rclpy.parameter import Parameter
+            from interface_pkg.msg import Image, OSFData, FacialExpression
+            from interface_pkg.srv import ControlRequest
+            from screen_dispatcher_pkg.screen_dispatcher import ScreenDispatcherNode
+        except (ImportError, OSError) as exc:
+            (report.directory/'error.log').write_text(traceback.format_exc())
+            report.add(
+                'ros_imports', 'FAIL',
+                f'{sys.executable} could not load the ROS dependencies ({exc}). '
+                'Source the ROS base and the workspace that built interface_pkg and '
+                'screen_dispatcher_pkg, usually with source ~/proto-ros2/install/setup.bash. '
+                'If the imports still fail, check that both packages were built for this '
+                'Python interpreter. See PIPELINE_CHECK.md and error.log.',
+                missing_module=getattr(exc, 'name', None),
+            )
+            return
         from prootface.ros_input import measurement_from_ros
         from .atlas_display import AtlasDisplay
         from .node import ProotfaceNode
@@ -410,7 +423,10 @@ def main(argv=None):
         report.add('interrupted','FAIL','Stopped by user; cleanup attempted')
     except Exception as exc:
         (report.directory/'error.log').write_text(traceback.format_exc())
-        report.add('pipeline','FAIL',f'{type(exc).__name__}: {exc}; inspect error.log and native-driver.log')
+        detail = f'{type(exc).__name__}: {exc}. See error.log.'
+        if (report.directory/'native-driver.log').is_file():
+            detail += ' Native driver output is in native-driver.log.'
+        report.add('pipeline', 'FAIL', detail)
     return report.finish()
 
 

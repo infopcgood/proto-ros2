@@ -7,13 +7,37 @@ Python 3.14 installation:
 ```sh
 cd ~/proto-ros2
 git pull --ff-only
-source install-prootface-copy/setup.bash
+source install/setup.bash
 python3.14 src/prootface_pkg/tools/check_pipeline.py --sudo-driver
 ```
 
-No new colcon build is needed: the wrapper loads the updated Prootface package
-from this checkout and the core from ~/prootface. Existing generated ROS messages
-and rclpy must already be installed/sourced. Use --core-root for another checkout.
+The wrapper loads Prootface from the checkout and the core from ~/prootface.
+It uses the ROS installation and the workspace that built the generated
+interface_pkg messages and screen_dispatcher_pkg. The copy overlay built with
+--packages-select prootface_pkg only supplies that one package. Use --core-root
+if the core lives in a different checkout.
+
+If you get `No module named 'interface_pkg'`, check the same Python in the
+same terminal after sourcing the workspace with those packages:
+
+```sh
+python3.14 -c 'from interface_pkg.msg import Image, OSFData; from screen_dispatcher_pkg.screen_dispatcher import ScreenDispatcherNode; print("ROS dependencies OK")'
+```
+
+If that still fails and you have no working workspace with these two packages,
+source your ROS base and build just the diagnostic dependencies from ~/proto-ros2
+using the same interpreter:
+
+```sh
+python3.14 -c 'from colcon_core.command import main; raise SystemExit(main())' build \
+  --packages-select interface_pkg screen_dispatcher_pkg \
+  --build-base build-prootface-check-deps \
+  --install-base install-prootface-check-deps \
+  --cmake-args -DPython3_EXECUTABLE="$(command -v python3.14)"
+source install-prootface-check-deps/setup.bash
+```
+
+Run the import check again before the panel test.
 
 This runs a low-brightness test, with 3 percent brightness by default. Only the
 isolated native LED helper may run through sudo; ROS, controller, EGL renderer and
