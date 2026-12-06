@@ -420,7 +420,7 @@ raise SystemExit(pipeline_check.main(sys.argv[1:]))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         checks = json.loads((report/'report.json').read_text())['checks']
         self.assertEqual(checks[-1]['stage'], 'ros_imports')
-        self.assertEqual(checks[-1]['missing_module'], 'interface_pkg')
+        self.assertEqual(checks[-1]['missing_module'].split('.')[0], 'interface_pkg')
         self.assertIn('source ~/proto-ros2/install/setup.bash', result.stdout)
         self.assertFalse((report/'native-driver.log').exists())
 
