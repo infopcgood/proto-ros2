@@ -7,16 +7,52 @@ import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from prootface.calibration import Profile, Range
 from prootface.model import retarget
 from prootface.openseeface import decode_packet
 from prootface_pkg._pipeline_driver import DriverLink
-from prootface_pkg.pipeline_check import Report, observe, strip_pattern, synthetic_packet
+from prootface_pkg.pipeline_check import Report, observe, probe_strip_tail, strip_pattern, synthetic_packet
 
 
 class PipelineCheckTests(unittest.TestCase):
+    def test_tail_probe_sends_156_slots_and_preserves_original_end_on_strip_three(self):
+        with tempfile.TemporaryDirectory() as directory, redirect_stdout(io.StringIO()):
+            root = Path(directory)
+            module = root/'smileds.py'
+            module.write_text(
+                'from pathlib import Path\n'
+                'def leds_num_strips(): return 8\n'
+                'def leds_init(leds, brightness): return (leds, brightness) == (156, 3)\n'
+                'def leds_set(data): Path(__file__).with_suffix(".bin").write_bytes(data)\n'
+                'def leds_send(): pass\n'
+                'def leds_clear(): pass\n'
+            )
+            def test_link(*values):
+                return DriverLink(*values, skip_devices=True)
+
+            args = SimpleNamespace(probe_strip_tail=3, brightness=3, sudo_driver=False,
+                                   non_interactive=True, pattern_seconds=.1)
+            report = Report(root)
+            mapping = SimpleNamespace(leds_per_strip=150, num_strips=8)
+            with patch('prootface_pkg._pipeline_driver.DriverLink', side_effect=test_link):
+                with patch('prootface_pkg.pipeline_check.importlib.util.find_spec',
+                           return_value=SimpleNamespace(origin=str(module))):
+                    probe_strip_tail(args, report, mapping, time.sleep)
+
+            data = module.with_suffix('.bin').read_bytes()
+            stride = 156 * 3
+            self.assertEqual(len(data), 8 * stride)
+            self.assertEqual(data[:2*stride] + data[3*stride:], bytes(7 * stride))
+            strip = data[2*stride:3*stride]
+            self.assertEqual(strip[:18], bytes((0, 255, 0)) * 6)
+            self.assertEqual(strip[18:144*3], bytes((144-6)*3))
+            self.assertEqual(strip[144*3:150*3], bytes((0, 0, 255)) * 6)
+            self.assertEqual(strip[150*3:], bytes((255, 0, 0)) * 6)
+            self.assertEqual(report.data['checks'][-1]['status'], 'UNVERIFIED')
+
     def test_strip_end_markers_address_each_output_in_driver_order(self):
         green = bytes((0, 255, 0))
         blue = bytes((0, 0, 255))

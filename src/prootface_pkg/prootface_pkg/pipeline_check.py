@@ -19,9 +19,10 @@ import zlib
 from .driver_check import environment_report
 
 STRIP_END_LEDS = 6
+TAIL_PROBE_LEDS = 6
 
 
-def strip_pattern(strip_index, strip_count, leds_per_strip, mark_ends=False):
+def strip_pattern(strip_index, strip_count, leds_per_strip, mark_ends=False, extra_tail=0):
     """Return full driver-order RGB bytes with just one strip selected."""
     if mark_ends:
         inner_leds = leds_per_strip - 2 * STRIP_END_LEDS
@@ -34,7 +35,8 @@ def strip_pattern(strip_index, strip_count, leds_per_strip, mark_ends=False):
         )
     else:
         selected = bytes((0, 0, 255)) * leds_per_strip
-    stride = 3 * leds_per_strip
+    selected += bytes((255, 0, 0)) * extra_tail
+    stride = 3 * (leds_per_strip + extra_tail)
     return bytes(strip_index * stride) + selected + bytes((strip_count - strip_index - 1) * stride)
 
 
@@ -131,6 +133,46 @@ def observe(report, stage, question, physical, non_interactive):
                'Expected output was not observed' if answer == 'n' else 'No physical confirmation')
 
 
+def probe_strip_tail(args, report, mapping, spin):
+    """Send a longer frame with the original end and the extra slots marked."""
+    from ._pipeline_driver import DriverLink
+
+    spec = importlib.util.find_spec('smileds')
+    if spec is None or not spec.origin:
+        raise RuntimeError('smileds is not installed for '+sys.executable)
+    strip = args.probe_strip_tail
+    original_length = mapping.leds_per_strip
+    probe_length = original_length + TAIL_PROBE_LEDS
+    frame = strip_pattern(strip-1, mapping.num_strips, original_length,
+                          mark_ends=True, extra_tail=TAIL_PROBE_LEDS)
+    driver = DriverLink(
+        spec.origin, report.directory/'native-driver.log', mapping.num_strips,
+        probe_length, args.brightness, args.sudo_driver,
+        not args.non_interactive and sys.stdin.isatty(),
+    )
+    try:
+        driver.leds_init(probe_length, args.brightness)
+        print(f'Strip {strip}, {probe_length} slots per driver output. Watch now.', flush=True)
+        print(f'Green: 1–{STRIP_END_LEDS}. Blue: {original_length-STRIP_END_LEDS+1}–{original_length}. '
+              f'Red: {original_length+1}–{probe_length}. Other strips are dark.', flush=True)
+        deadline = time.monotonic() + args.pattern_seconds
+        while time.monotonic() < deadline:
+            driver.leds_set(frame)
+            driver.leds_send()
+            spin(min(.1, max(0., deadline - time.monotonic())))
+        driver.leds_clear()
+        report.add(
+            'tail_probe_send', 'PASS', 'Longer diagnostic frame sent',
+            strip=strip, map_length=original_length, driver_length=probe_length,
+            blue_slots=[original_length-STRIP_END_LEDS+1, original_length],
+            red_slots=[original_length+1, probe_length], driver=driver.last_stats,
+        )
+    finally:
+        driver.close()
+    observe(report, 'physical_tail_probe', 'Did you see the green or blue markers on the selected strip?',
+            True, args.non_interactive)
+
+
 def run(args, report, supplied_driver=None, physical_override=False):
     report.data['environment'] = environment_report()
     report.save()
@@ -141,11 +183,14 @@ def run(args, report, supplied_driver=None, physical_override=False):
 
     report.data['configuration'] = dict(core_root=args.core_root, panel_map=args.panel_map,
                                          fps=args.fps, software_only=args.software_only,
-                                         live_topic=args.live_topic, strip_ends=args.strip_ends)
+                                         live_topic=args.live_topic, strip_ends=args.strip_ends,
+                                         probe_strip_tail=args.probe_strip_tail)
     report.save()
     mapping = AtlasMap.load(args.panel_map)
-    if args.strip_ends and mapping.leds_per_strip < 2 * STRIP_END_LEDS:
-        raise ValueError('--strip-ends needs at least 12 LEDs per strip')
+    if (args.strip_ends or args.probe_strip_tail is not None) and mapping.leds_per_strip < 2 * STRIP_END_LEDS:
+        raise ValueError('Strip marker tests need at least 12 LEDs per strip')
+    if args.probe_strip_tail is not None and not 1 <= args.probe_strip_tail <= mapping.num_strips:
+        raise ValueError(f'--probe-strip-tail must be between 1 and {mapping.num_strips}')
     if args.profile:
         profile = Profile.from_dict(json.loads(args.profile.read_text()))
     else:
@@ -219,6 +264,10 @@ def run(args, report, supplied_driver=None, physical_override=False):
         if conflicts and not args.software_only:
             raise RuntimeError('Stop the existing LED output before this test: '+', '.join(conflicts))
         report.add('exclusive_output', 'PASS', 'No conflicting ROS LED-output node detected; external non-ROS owners cannot be detected')
+
+        if args.probe_strip_tail is not None:
+            probe_strip_tail(args, report, mapping, spin)
+            return
 
         external = dict(valid=0, rejected=0, last=None)
         forward = [False]
@@ -418,8 +467,12 @@ def main(argv=None):
     parser.add_argument('--pattern-seconds',type=float,default=.8)
     parser.add_argument('--strip-ends',action='store_true',
                         help='Mark each strip’s first six green and last six blue for --pattern-seconds')
+    parser.add_argument('--probe-strip-tail', type=int, metavar='STRIP',
+                        help='Test one strip with six extra red slots after its original blue end')
     parser.add_argument('--brightness',type=int,default=3)
     args=parser.parse_args(argv)
+    if args.probe_strip_tail is not None and args.software_only:
+        parser.error('--probe-strip-tail requires physical LED output')
     if not args.live_topic.startswith('/'):
         parser.error('--live-topic must be absolute, such as /osf_data')
     if not 2<=args.seconds<=60 or not .1<=args.pattern_seconds<=3 or not .2<=args.live_seconds<=30 or not 1<=args.brightness<=10 or args.face_id<0:
@@ -440,7 +493,10 @@ def main(argv=None):
     if args.profile: args.profile=args.profile.expanduser().resolve()
     directory=args.report_dir or args.core_root/'local'/('pipeline-check-'+datetime.now().strftime('%Y%m%d-%H%M%S')+'-'+str(os.getpid()))
     report=Report(directory.expanduser().resolve())
-    print('This test sends low-brightness patterns and an animated face. Stop other LED output first. Ctrl+C stops the check.',flush=True)
+    if args.probe_strip_tail is not None:
+        print('This test sends a low-brightness strip pattern. Stop other LED output first. Ctrl+C stops the check.', flush=True)
+    else:
+        print('This test sends low-brightness patterns and an animated face. Stop other LED output first. Ctrl+C stops the check.',flush=True)
     try:
         if not (args.core_root/'prootface/demo.py').is_file():
             raise RuntimeError('--core-root must point to the updated core checkout containing prootface/demo.py')

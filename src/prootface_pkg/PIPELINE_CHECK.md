@@ -104,6 +104,28 @@ selected for the configured pattern duration. Compare the dark positions to
 the green or blue group. The colors mark electrical order even when the strips
 turn or reverse direction on the panel.
 
+## Check whether a strip needs a longer frame
+
+If slots near the end stay dark, select that strip by the number printed by
+the strip-end test. For strip 3:
+
+```sh
+python3.14 src/prootface_pkg/tools/check_pipeline.py --sudo-driver \
+  --probe-strip-tail 3 --pattern-seconds 3
+```
+
+This test sends one color pattern to strip 3 after initializing the driver for
+156 slots per output. The first six slots are green, the last six of the original
+150 are blue, and the six added slots are red. The panel map stays as it was.
+
+- If the missing LEDs light blue, the behavior depends on frame length or
+  timing. That does not by itself identify the driver or electrical cause.
+- If the missing LEDs light red after the blue group, LEDs on that output are
+  responding beyond slot 150. Check the physical strip count and map.
+- If the same end stays dark, extending the frame did not solve it. To separate
+  a channel-specific output problem from the LED chain, check the data at the
+  first dark LED or compare that chain on a verified equivalent output.
+
 ## Useful options
 
 ```sh
